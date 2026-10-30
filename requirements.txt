@@ -1,0 +1,6 @@
+streamlit>=1.40
+python-dotenv
+# install only the one you use:
+openai
+anthropic
+google-genai
