@@ -18,6 +18,9 @@ from pathlib import Path
 
 import streamlit as st
 
+import config
+import coordinator
+import llm
 import system2
 
 try:  # read API keys from a .env file if present
@@ -122,83 +125,21 @@ def call_llm(messages, system=SYSTEM_PROMPT, mock=None):
     """messages: list of {"role": "user"|"assistant", "content": str}.
     mock: optional function giving the Mock provider's reply (used by System 2)."""
     s = st.session_state
-    provider, model, key, temp = s.provider, s.model, s.api_key, s.temperature
-
-    if provider.startswith("Mock"):
-        time.sleep(0.3)
-        if mock:
-            return mock()
-        return (
-            "**[Mock response]** No API was called. Switch the provider in the sidebar "
-            "to get real model output.\n\nLast message received:\n\n> "
-            + messages[-1]["content"][:300].replace("\n", "\n> ")
-        )
-    if not key:
-        raise ValueError("No API key. Paste one in the sidebar or set it in .env.")
-
-    if provider in ("OpenAI", "ATP Token (course key)"):
-        from openai import OpenAI
-
-        # ATP Token is OpenAI-compatible, so it only needs a different base URL
-        base_url = "https://api.atptoken.ai/v1" if provider.startswith("ATP") else None
-        client = OpenAI(api_key=key, base_url=base_url)
-        args = dict(
-            model=model,
-            messages=[{"role": "system", "content": system}] + messages,
-        )
-        try:
-            resp = client.chat.completions.create(temperature=temp, **args)
-        except Exception as e:
-            # some newer GPT models only accept the default temperature
-            if "temperature" not in str(e).lower():
-                raise
-            resp = client.chat.completions.create(**args)
-        return resp.choices[0].message.content
-
-    if provider == "Anthropic (Claude)":
-        import anthropic
-
-        client = anthropic.Anthropic(api_key=key)
-        resp = client.messages.create(
-            model=model,
-            max_tokens=2500,
-            temperature=temp,
-            system=system,
-            messages=messages,
-        )
-        return "".join(b.text for b in resp.content if getattr(b, "type", "") == "text")
-
-    if provider == "Google (Gemini)":
-        from google import genai
-        from google.genai import types
-
-        client = genai.Client(api_key=key)
-        contents = [
-            types.Content(
-                role="model" if m["role"] == "assistant" else "user",
-                parts=[types.Part(text=m["content"])],
-            )
-            for m in messages
-        ]
-        resp = client.models.generate_content(
-            model=model,
-            contents=contents,
-            config=types.GenerateContentConfig(
-                system_instruction=system, temperature=temp
-            ),
-        )
-        return resp.text
-
-    raise ValueError(f"Unknown provider: {provider}")
+    return llm.chat(s.provider, s.model, s.api_key, s.temperature, messages, system, mock)
 
 
-def run_and_log(mode, messages, system=SYSTEM_PROMPT, mock=None):
+def run_and_log(mode, messages, system=SYSTEM_PROMPT, mock=None, label=None):
     """Call the model, time it, and record the run for the Verification Log."""
     t0 = time.time()
     try:
         output = call_llm(messages, system, mock)
     except Exception as e:  # show the error instead of crashing the app
-        st.error(f"LLM call failed: {e}")
+        if llm.is_timeout(e):
+            st.warning(f"The model did not answer within {llm.TIMEOUT_S} s ({mode}), so this call was stopped. "
+                       "If an earlier draft was already checked it is shown below; otherwise please ask again.",
+                       icon=":material/timer_off:")
+        else:
+            st.error(f"LLM call failed: {e}")
         return None
     entry = {
         "run": len(st.session_state.log) + 1,
@@ -207,7 +148,7 @@ def run_and_log(mode, messages, system=SYSTEM_PROMPT, mock=None):
         "provider": st.session_state.provider,
         "model": st.session_state.model,
         "temperature": st.session_state.temperature,
-        "system": "System 1" if system == SYSTEM_PROMPT else "System 2",
+        "system": label or ("System 1" if system == SYSTEM_PROMPT else "System 2"),
         "input": messages[-1]["content"],
         "output": output,
         "latency_s": round(time.time() - t0, 2),
@@ -272,9 +213,14 @@ CSS = """
   background-size: 22px 22px;
 }
 .stApp::before {content:""; position:fixed; left:0; right:0; top:0; height:6px; background:var(--airmail); z-index:1000001;}
-[data-testid="stMainBlockContainer"] {padding-top: 2.6rem; padding-bottom: 7rem; max-width: 1400px;}
+[data-testid="stMainBlockContainer"] {padding-top: 2.6rem; padding-bottom: 200px; max-width: 1400px;}  /* input + label + 40px */
 h1, h2, h3 {font-family: var(--serif) !important; font-weight: 400 !important; letter-spacing: 0 !important;}
-[data-testid="stBottom"] > div, [data-testid="stBottomBlockContainer"] {background: transparent;}
+/* fixed bottom bar: solid paper so content scrolling underneath is hidden, with a short fade on top;
+   the MESSAGE TO ADVISOR label sits inside it (padding-top), so label and input move together */
+[data-testid="stBottom"] > div {background: var(--paper) !important; position: relative;}
+[data-testid="stBottom"] > div::before {content: ""; position: absolute; left: 0; right: 0; top: -36px; height: 36px;
+  background: linear-gradient(to bottom, rgba(244,239,230,0), var(--paper)); pointer-events: none;}
+[data-testid="stBottomBlockContainer"] {background: var(--paper) !important; padding-top: 10px !important;}
 [data-testid="stChatInput"] {
   position: relative; overflow: visible; margin-top: 22px; padding-left: 8px; border-radius: 6px !important;
   border: 1px solid var(--rule) !important; box-shadow: var(--lift);
@@ -405,7 +351,8 @@ h1, h2, h3 {font-family: var(--serif) !important; font-weight: 400 !important; l
 [data-testid="stChatMessage"] {background: transparent;}
 [data-testid^="stChatMessageAvatar"] {background: var(--navy) !important; color: var(--gold) !important; border-radius: 6px !important;}
 [class*="st-key-msg_user"] [data-testid="stChatMessage"] {
-  flex-direction: row-reverse; margin-left: 22%; padding: 14px 16px 12px; position: relative; overflow: hidden;
+  flex-direction: row-reverse; margin-left: 22%; width: 78% !important; box-sizing: border-box;
+  padding: 14px 16px 12px; position: relative; overflow: hidden;
   background: #E2E9F5; border-radius: 6px; box-shadow: var(--lift);
 }
 [class*="st-key-msg_user"] [data-testid="stChatMessage"]::before {content:""; position:absolute; left:0; right:0; top:0; height:4px; background: var(--airmail);}
@@ -445,7 +392,10 @@ h1, h2, h3 {font-family: var(--serif) !important; font-weight: 400 !important; l
 .bp-grid small {display:block; font-family: var(--mono); font-size: .64rem; color: var(--red); letter-spacing: .06em;}
 .gate {color: #fff !important; padding: 1px 7px; border-radius: 3px; font-size: .78rem !important; letter-spacing: .12em;}
 .bp-reqs {display:grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 4px 14px; margin-top: 8px; font-family: var(--mono); font-size: .72rem; letter-spacing: .02em;}
-.bp-reqs .ok {color: var(--green);} .bp-reqs .no {color: var(--red);}
+.bp-reqs .ok {color: var(--green);} .bp-reqs .no {color: var(--red);} .bp-reqs .na, .bp-reqs .na span {color: var(--muted);}
+.bp-fail {margin-top: 8px; padding: 8px 10px; border: 1.5px dashed var(--red); border-radius: 4px; color: var(--red); font-size: .78rem;}
+.bp-fail ul {margin: 4px 0 0 16px; padding: 0;} .bp-fail .redstamp {margin-left: 0;}
+.failnote {font-family: var(--mono); font-size: .72rem; color: var(--red); margin: 4px 0 10px;}
 .bp-reqs span {color: var(--ink);}
 .bp-note {font-size: .78rem; color: var(--muted); margin-top: 8px; line-height: 1.4;}
 .stub label {display:block; font-family: var(--mono); font-size: .54rem; letter-spacing: .18em; color: var(--muted);}
@@ -474,6 +424,10 @@ h1, h2, h3 {font-family: var(--serif) !important; font-weight: 400 !important; l
 .stamp b {font-size: .7rem; letter-spacing: .06em; font-weight: 600; line-height: 1.15; margin: 2px 4px;}
 .stamp i {font-style: normal; font-size: .46rem; letter-spacing: .14em;}
 
+.stamp-wrap {display: flex; align-items: center; gap: 12px; flex: 1 1 100%;}
+.stamp-why {margin: 0; padding: 8px 12px 8px 26px; border: 1.5px dashed var(--red); border-radius: 4px; color: var(--red);
+  font-family: var(--mono); font-size: .72rem; line-height: 1.45; background: rgba(200,68,47,.04); max-width: 560px;}
+
 /* ---------- sources, itinerary in answer */
 .sec-h {font-family: var(--mono); font-size: .64rem; letter-spacing: .2em; color: var(--muted); margin: 14px 0 4px; display:flex; gap: 10px; align-items:center;}
 .mini-itin {font-family: var(--mono); font-size: .74rem; line-height: 1.7;}
@@ -487,6 +441,16 @@ h1, h2, h3 {font-family: var(--serif) !important; font-weight: 400 !important; l
 
 /* ---------- itinerary panel */
 .st-key-itinerary {background: #fff; border-radius: 6px; box-shadow: var(--lift); padding: 18px 18px 14px; position: relative; overflow: hidden;}
+/* chat column | My plan column: never overlap; My plan stays in view while scrolling */
+[data-testid="stColumn"], [data-testid="stChatMessageContent"] {min-width: 0;}
+[data-testid="stHorizontalBlock"]:has(.st-key-itinerary) {align-items: stretch !important;}
+[data-testid="stColumn"]:has(.st-key-itinerary) > [data-testid="stVerticalBlock"] {height: 100%;}
+[data-testid="stLayoutWrapper"]:has(> .st-key-itinerary) {position: sticky; top: 24px; z-index: 1;}
+@media (max-width: 1200px) {  /* narrow screens: My plan above the chat */
+  [data-testid="stHorizontalBlock"]:has(.st-key-itinerary) {flex-direction: column-reverse !important; gap: 16px !important;}
+  [data-testid="stHorizontalBlock"]:has(.st-key-itinerary) > [data-testid="stColumn"] {width: 100% !important; flex: 1 1 auto !important; max-width: 100% !important;}
+  [data-testid="stLayoutWrapper"]:has(> .st-key-itinerary) {position: relative; top: 0;}
+}
 .st-key-itinerary::before {content:""; position:absolute; left:0; right:0; top:0; height:5px; background: var(--airmail);}
 .itin-h {font-family: var(--serif); font-size: 1.7rem; line-height: 1; color: var(--ink);}
 .itin-sub {font-family: var(--mono); font-size: .6rem; letter-spacing: .2em; color: var(--muted); margin: 4px 0 14px;}
@@ -547,8 +511,20 @@ def plan_date(d):
         return esc(d)
 
 
-def demo_html():
-    return '<span class="demo">DEMO DATA</span>' if system2.DEMO_MODE else ""
+def demo_html(show=True):
+    """The DEMO DATA tag, shown only next to data that really is demo data."""
+    return '<span class="demo">DEMO DATA</span>' if show else ""
+
+
+def programs_are_demo():
+    """True when the Program DB serves the fictional demo file (from programs://info)."""
+    info = ss.get("data_info")
+    if info is None:
+        try:
+            info = ss.data_info = coordinator.data_info()
+        except Exception:  # servers unreachable: assume demo, never claim real
+            return True
+    return info.get("serving") != "real"
 
 
 def keep_state():
@@ -564,12 +540,44 @@ def clear_tags():
         del ss[k]
 
 
+STORE_KEYS = ["background", "gpa", "gpa_scale", "ielts", "ielts_low", "field", "countries", "budget", "intake", "notes"]
+
+
 def profile():
-    """Student Profile store: the saved profile, sent with every System 2 request."""
-    return dict(
-        gpa=ss.f_gpa, gpa_scale=ss.f_gpa_scale, ielts=ss.f_ielts, ielts_low=ss.f_ielts_low,
-        field=ss.f_field, countries=ss.f_countries, budget=ss.f_budget,
-    )
+    """The profile as the form shows it (also the fallback if nothing is saved)."""
+    return {k: ss[f"f_{k}"] for k in STORE_KEYS}
+
+
+def open_profile_store():
+    """Once per browser session: pick the user id (kept in the URL as ?uid=, so a
+    reload finds the same profile) and load the saved profile over MCP."""
+    if "uid" in ss:
+        return
+    uid = st.query_params.get("uid") or uuid.uuid4().hex[:10]
+    st.query_params["uid"] = uid
+    ss.uid, ss.saved_profile, ss.profile_saved, ss.profile_error = uid, None, False, None
+    try:
+        saved = coordinator.load_profile(uid)
+    except Exception as e:
+        ss.profile_error = f"Student Profile server unreachable: {e}"
+        return
+    if saved:
+        for k in STORE_KEYS:
+            if saved.get(k) is not None:
+                ss[f"f_{k}"] = saved[k]
+        ss.saved_profile, ss.profile_saved = profile(), True
+
+
+def sync_profile():
+    """Save the form through the Student Profile MCP server whenever it changed."""
+    current = profile()
+    if current == ss.saved_profile or ss.profile_error and "unreachable" in ss.profile_error:
+        return
+    try:
+        coordinator.save_profile(ss.uid, current)
+        ss.saved_profile, ss.profile_saved, ss.profile_error = current, True, None
+    except Exception as e:
+        ss.profile_saved, ss.profile_error = False, f"Could not save the profile: {e}"
 
 
 def data_page():
@@ -593,8 +601,10 @@ def data_page():
     line2 = mrz(f"GPA{ss.f_gpa}<<IELTS{ss.f_ielts}<<{ss.f_ielts_low}<<{(ss.f_countries or 'ANY')}<<{ss.f_budget // 1000}K")
     body = "".join(f'<div class="row"><div class="k">{k}</div><div class="v">{esc(v)}</div></div>' for k, v in rows)
     st.html(
-        f'<div class="datapage"><div class="head"><span>PASSPORT · TWN</span><span>DATA PAGE</span></div>'
-        f'<div class="seal">PROFILE<br>IN<br>SESSION</div>{body}'
+        '<div class="datapage"><div class="head"><span>PASSPORT · TWN</span><span>DATA PAGE</span></div>'
+        + (f'<div class="seal">PROFILE<br>SAVED ✓</div>' if ss.get("profile_saved")
+           else '<div class="seal">PROFILE<br>IN<br>SESSION</div>')
+        + f'{body}'
         f'<div class="mrz">{esc(line1)}<br>{esc(line2)}</div></div>'
     )
 
@@ -605,34 +615,42 @@ def program_card(p, mid):
     checks = {label: (req, you, ok) for label, req, you, ok in p["checks"]}
     sym = CURRENCY.get(p["currency"], p["currency"] + " ")
 
-    def req(label, short, show_you=True):
-        r, y, ok = checks[label]
-        mark = '<b class="ok">✓</b>' if ok else '<b class="no">✗</b>'
-        you = f" · YOU {esc(y)}" if show_you else ""
-        return f"<div><span>{short} {esc(r)}{you}</span> {mark}</div>"
+    def mark(ok):
+        return '<b class="ok">✓</b>' if ok else '<b class="no">✗</b>' if ok is False else '<b class="na">—</b>'
 
-    budget_ok = checks["Cost / year"][2]
+    def req(label, short):
+        r, y, ok = checks[label]
+        if ok is None:
+            return f'<div class="na"><span>{short} {esc(r)}</span></div>'
+        return f"<div><span>{short} {esc(r)} · YOU {esc(y)}</span> {mark(ok)}</div>"
+
+    cost_ok = checks["Cost / year"][2]
+    living = (f" + living {CURRENCY.get(p['living_cost_currency'], '')}{p['living_cost_amount']:,}"
+              if p.get("living_cost_amount") is not None else "")
     reqs = (
         req("IELTS overall", "IELTS") + req("IELTS lowest band", "BAND") + req("GPA", "GPA")
-        + f"<div><span>TUITION {sym}{p['tuition']:,} · BUDGET</span> "
-        + ('<b class="ok">✓</b>' if budget_ok else '<b class="no">✗</b>') + "</div>"
+        + f"<div><span>TUITION {sym}{p['tuition']:,}{living} · BUDGET</span> {mark(cost_ok)}</div>"
     )
     days = p["days_left"]
-    note = f"Net cost ≈ NT${p['net_twd']:,.0f}/yr"
+    note = (f"Cost ≈ NT${p['cost_twd']:,.0f}/yr ({esc(p['cost_basis'])}) vs. budget NT${int(ss.f_budget):,}"
+            f" · rate {esc(', '.join(p['rates']))} ({esc(config.FX_AS_OF)}).")
     if p["scholarship"]:
         s = p["scholarship"]
-        note += f" after {s['name']} ({CURRENCY.get(s['currency'], '')}{s['amount']:,})"
-    note += f" · budget NT${ss.f_budget:,}."
+        note += (f"<br>If awarded: NT${p['net_twd']:,.0f}/yr with {esc(s['name'])} "
+                 f"({CURRENCY.get(s['currency'], '')}{s['amount']:,}) — not used for the tier. {demo_html()}")
     if p.get("why"):
         note += f"<br>{esc(p['why'])}"
+    if p.get("issues"):
+        note += ('<div class="bp-fail"><span class="redstamp">CHECK FAILED</span><ul>'
+                 + "".join(f"<li>{esc(x)}</li>" for x in p["issues"]) + "</ul></div>")
     main_html = f"""
-<div class="bp-top"><span>STUDY ABROAD AIR · BOARDING PASS</span>{demo_html()}</div>
+<div class="bp-top"><span>STUDY ABROAD AIR · BOARDING PASS</span>{demo_html(p.get("origin") != "real")}</div>
 <div class="bp-route"><span>TPE</span><span class="dash"></span><span class="plane">✈</span><span class="dash"></span><span>{code}</span></div>
 <div class="bp-cities">TAIPEI → {esc(p['city'].upper())}, {esc(p['country'].upper())}</div>
 <div class="bp-prog">{esc(p['program'])}</div>
 <div class="bp-school">{esc(p['school'])}</div>
 <div class="bp-grid">
-  <div><label>GATE</label><b class="gate" style="background:{GATE[p['tier']]}">{p['tier'].upper()}</b></div>
+  <div><label>GATE</label><b class="gate" style="background:{GATE[p['tier']]}">{esc(str(p.get('tier_given') or p['tier']).upper())}</b></div>
   <div><label>DEPARTURE</label><b>{ticket_date(p['deadline'])}</b><small>in {days} days</small></div>
   <div><label>BOARDING</label><b>{esc(p.get('intake', '').upper())}</b></div>
 </div>
@@ -663,35 +681,51 @@ def program_card(p, mid):
 
 def verification(r):
     stamps = []
-    for name, (status, _) in r["verification"].items():
+    for name, v in r["verification"].items():
         word, ink, rot = STAMP[name]
-        if status == "revised":
-            word, ink = "REVISED ×1", "#C8442F"
-        elif status == "warn":
-            word, ink = "CORRECTED", "#C8442F"
-        elif status == "flagged":
+        if v["status"] == "revised":
+            word, ink = f"REVISED ×{v['revisions']}", "#C8442F"
+        elif v["status"] == "failed":
+            word, ink = "FAILED", "#C8442F"
+        elif v["status"] == "flagged":
             word, ink = "FLAGGED", "#C8442F"
-        stamps.append(
-            f'<div class="stamp" style="--c:{ink}; --r:{rot}"><small>{name.upper()}</small>'
-            f'<b>{word}</b><i>{ticket_date(TODAY)[:6]}</i></div>'
-        )
+        stamp = (f'<div class="stamp" style="--c:{ink}; --r:{rot}"><small>{name.upper()}</small>'
+                 f'<b>{word}</b><i>{ticket_date(TODAY)[:6]}</i></div>')
+        if v["status"] == "failed":  # say why, in plain words, right next to the stamp
+            why = "".join(f"<li>{esc(x)}</li>" for x in v["issues"][:4])
+            more = f"<li>… {len(v['issues']) - 4} more in Verification details</li>" if len(v["issues"]) > 4 else ""
+            stamp = f'<div class="stamp-wrap">{stamp}<ul class="stamp-why">{why}{more}</ul></div>'
+        stamps.append(stamp)
     st.html(f'<div class="stamps">{"".join(stamps)}</div>')
     with st.expander("Verification details"):
-        for name, (status, notes) in r["verification"].items():
-            st.markdown(f"**{name}** — {status}")
-            for n in notes or ["No problems found."]:
-                st.markdown(f"- {n}")
+        for name, v in r["verification"].items():
+            st.markdown(f"**{name}** — {v['status']}" + (f", sent back {v['revisions']}×" if v["revisions"] else ""))
+            for n in v["issues"] or ["No problems in the final answer."]:
+                st.markdown(f"- {md(n)}")
         if r["history"]:
             st.markdown("**What happened**")
             for h in r["history"]:
                 st.markdown(f"- {h}")
+        ctx = r.get("ctx") or {}
+        if ctx.get("trace"):
+            info = ctx.get("data_info", {})
+            st.markdown(f"**MCP calls** — profile from {ctx.get('profile_source')}, "
+                        f"programs from {info.get('file')} ({info.get('serving')})")
+            st.code("\n".join(f"{t['server']:16} {t['call']}  ({t['ms']} ms)" for t in ctx["trace"]), language=None)
 
 
 def render_s2(m):
     r = m["s2"]
     st.markdown(md(r["answer"]))
     if not r["structured"]:
-        st.caption("The model did not return structured data, so this is shown as plain text.")
+        st.caption("The model never returned the structured answer, so this is plain text and NOT verified.")
+    elif r.get("plain_text"):
+        st.caption("General answer (no schools recommended). Any score, fee or date in it was fact-checked.")
+    failed = [a for a, v in r["verification"].items() if v["status"] == "failed"]
+    if failed and r["structured"]:
+        st.html('<div class="failnote"><span class="redstamp">NOT FULLY VERIFIED</span> '
+                f"{esc(', '.join(failed))} still failed after {r.get('attempts', 1) - 1} revision(s). "
+                "The failed points are marked below and in Verification details.</div>")
     for p in r["programs"]:
         program_card(p, m["id"])
     if r["plan"]:
@@ -710,7 +744,7 @@ def render_s2(m):
             + ('<span class="redstamp">CHECK OFFICIAL PAGE</span>' if s["stale"] else "") + "</div>"
             for s in rest
         )
-        st.html(f'<div class="sec-h">SOURCES {demo_html()}</div>{lines}')
+        st.html(f'<div class="sec-h">SOURCES {demo_html(any(s.get("origin") != "real" for s in rest))}</div>{lines}')
     verification(r)
     if r["checklist"]:
         with st.container(key=f"pdc_{m['id']}"):
@@ -791,19 +825,40 @@ def process_pending():
 
     # A plain status line instead of st.spinner: the spinner draws from a timer
     # thread and could land inside the next answer after the rerun.
+    # Live progress (st.status draws synchronously, unlike st.spinner's timer thread);
+    # it sits in a slot that is cleared before the rerun so nothing lingers.
     slot = st.empty()
-    slot.html('<div class="pending">✈ CHECKING THE DATABASE AND VERIFYING THE ANSWER<span class="dots"></span></div>')
-    result = system2.run(llm, history, question, profile(), profile_text(), TODAY)
+    status = slot.status("✈ Preparing your answer…", expanded=True)
+
+    done = []
+
+    def progress(text):  # current step in the label, finished steps listed below it
+        if done:
+            status.markdown(f"✓ {done[-1]}")
+        done.append(text)
+        status.update(label=f"✈ {text}", expanded=True)
+
+    try:  # Student Profile, Date tool and Program DB over MCP
+        ctx = coordinator.gather(ss.uid, question, profile(), progress)
+    except Exception as e:
+        slot.empty()
+        st.error(f"The MCP servers could not be reached, so System 2 cannot answer: {e}")
+        return
+    ss.data_info = ctx["data_info"]
+    result = system2.run(llm, history, question, ctx, coordinator.load_scholarships(), progress)
     s1 = None
     if result and s1_msgs:
-        e = run_and_log("S1 compare", s1_msgs)
+        progress("System 1 (compare)…")
+        # same prompt as the midterm baseline, plus only the reply-language rule
+        e = run_and_log("S1 compare", s1_msgs, system=SYSTEM_PROMPT + " " + system2.language_rule(question),
+                        label="System 1")
         if e:
             runs.append(e["run"])
             s1 = e["output"]
     slot.empty()
     if result is None:
         return  # the error is already on screen; the question stays in the chat
-    summary = {k: v[0] for k, v in result["verification"].items()}
+    summary = system2.verification_summary(result)
     for e in ss.log:  # keep the verification result with the runs for the export
         if e["run"] in runs and e["system"] == "System 2":
             e["verification"] = summary
@@ -867,6 +922,8 @@ def log_dialog():
 init_state()
 ss.setdefault("compare", False)
 keep_state()
+open_profile_store()
+sync_profile()
 
 with st.sidebar:
     st.html(
@@ -919,10 +976,30 @@ with st.sidebar:
         avg = sum(e["latency_s"] for e in log) / len(log) if log else 0
         st.caption(
             f"{len(log)} runs · {results.count('Pass')} pass · {results.count('Fail')} fail · "
-            f"avg {avg:.1f} s · DEMO_MODE = {system2.DEMO_MODE}"
+            f"avg {avg:.1f} s · DEMO_MODE = {config.DEMO_MODE!r} · programs: "
+            f"{'demo' if programs_are_demo() else 'real'} · scholarships: demo (MOCK) · "
+            f"profile id {ss.uid}" + (f" · {ss.profile_error}" if ss.get("profile_error") else "")
         )
         if st.button("Open test log", icon=":material/table_rows:", width="stretch"):
             log_dialog()
+        # (a popover, because Streamlit does not allow an expander inside an expander)
+        with st.popover("MCP log", icon=":material/lan:", width="stretch"):
+            last = next((m for m in reversed(ss.chat) if m.get("s2")), None)
+            ctx = (last["s2"].get("ctx") or {}) if last else {}
+            if not ctx.get("trace"):
+                st.caption("No answer yet. The MCP calls behind the last answer will be listed here.")
+            else:
+                info = ctx.get("data_info") or {}
+                st.markdown(f"**MCP calls for the last answer** · {len(ctx['trace'])} calls, "
+                            f"{sum(t['ms'] for t in ctx['trace'])} ms")
+                st.caption(f"Profile from {ctx.get('profile_source')} · programs from {info.get('file')} "
+                           f"({info.get('serving')}) · today {ctx.get('today')} (date_tool)")
+                st.dataframe(
+                    [{"server": t["server"], "tool": t.get("tool", t["call"]),
+                      "arguments": json.dumps(t.get("args", {}), ensure_ascii=False), "ms": t["ms"]}
+                     for t in ctx["trace"]],
+                    hide_index=True, width=640,
+                )
         st.download_button(
             "Download log (.md)", to_markdown(log), "verification_log_raw.md", "text/markdown",
             on_click="ignore", width="stretch", disabled=not log,
@@ -944,7 +1021,7 @@ with st.container(key="topbar"):
         warn = "" if is_mock or ss.api_key else '<span class="warnline">NO API KEY</span>'
         st.html(
             f'<div class="topline"><span class="docstamp">System 2 · Verified mode</span>'
-            f'<span class="tdate"><small>DATE</small>{ticket_date(TODAY)}</span>{demo_html()}{warn}</div>'
+            f'<span class="tdate"><small>DATE</small>{ticket_date(TODAY)}</span>{demo_html(programs_are_demo())}{warn}</div>'
         )
     top_r.toggle("Compare with System 1", key="compare",
                  help="Also answer with the old System 1 path (single prompt, no date, 6-message memory).")
@@ -952,11 +1029,12 @@ with st.container(key="topbar"):
 
 # ---------------------------------------------------------------- my plan = itinerary
 def plan_panel():
-    items, total, done = {}, 0, 0
+    items, total, done, any_demo = {}, 0, 0, False
     for m in ss.chat:
         r = m.get("s2")
         if not r:
             continue
+        any_demo |= any(p.get("origin") != "real" for p in r["programs"])
         for p in r["programs"]:
             items[(p["deadline"], p["id"])] = ("deadline", f"Deadline · {p['school']}")
         for x in r["plan"]:
@@ -981,7 +1059,7 @@ def plan_panel():
     progress = (f'<div class="boarding">BOARDING PROGRESS {done}/{total}<div class="bar">'
                 f'<span style="width:{pct:.0f}%"></span></div></div>') if total else ""
     st.html(
-        f'<div class="itin-h">My plan</div><div class="itin-sub">ITINERARY · TPE → ABROAD {demo_html()}</div>'
+        f'<div class="itin-h">My plan</div><div class="itin-sub">ITINERARY · TPE → ABROAD {demo_html(any_demo)}</div>'
         f'<ol class="tl">{"".join(stops)}</ol>{empty}{progress}'
     )
 
