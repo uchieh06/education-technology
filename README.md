@@ -1,4 +1,4 @@
-# Study Abroad Pathway Advisor — System 1 Prototype
+# Study Abroad Pathway Advisor — System 2 (with System 1 baseline)
 
 AI 語言模型系統整合 · 第 11 組 · 期中 System 1 原型
 
@@ -18,16 +18,28 @@ streamlit run app.py
 > 側欄選 **Mock** 可以不花 API 費用先試介面。模型名稱如果報錯，到各家官方文件查目前可用的名稱填進側欄。
 > `.env` 不要 commit 到 GitHub。
 
-## 四個分頁
+## 畫面（System 2 · Verified mode）
 
-| 分頁 | 用途 | 對應測試 |
-| --- | --- | --- |
-| Pathway advisor | 填學生資料（可直接載入 P1–P4），產生 夢幻／目標／保底校 + 每月補強計畫 | H1、L1–L5、W1、W2、W4 |
-| SOP feedback | 貼上或上傳 SOP，取得回饋 | W3、S1 |
-| Advisor chat | 自由對話；只會把最近 N 則訊息送給模型（側欄可調） | H2–H5、S2–S4、C1–C3 |
-| Test log | 每次呼叫都自動記錄（含回應時間）；可標 Test ID、Pass/Fail、錯誤類型、嚴重度；可下載 .md / .json | 整理成 Verification Log |
+- **聊天室**是主畫面。每個回答都會有：學校卡片（Dream / Target / Safety、要求 vs. 你的條件 ✓/✗、截止日與剩餘天數、官網連結、加入行事曆 .ics）、編號引用與 Sources（含 last verified 日期，超過 30 天標橘色）、Fact-check / Feasibility / Guardrail 驗證標章，以及「Verify it yourself」清單。
+- **右側 My plan**：從今天起的截止日與計畫時間軸、清單完成進度。
+- **Compare with System 1**：同一個問題也用舊的 System 1（單一 prompt、無日期、6 則記憶）回答，左右並排。
+- **側欄**：學生資料摘要（每次請求都會送出）、Load a test profile（P1–P4）、Edit profile、Model settings；最下面的 **Developer tools** 有 Test log（標記 Test ID / Pass / Fail）與 .md / .json 下載。
+- SOP 回饋：在聊天框用迴紋針附上 .txt / .md。
 
-紀錄同時存在 `logs/runs.jsonl`，重新整理頁面也不會遺失。
+## System 2 架構（`system2.py`）
+
+1. Student Profile（側欄）+ Date tool（`date.today()`）+ Program DB + Scholarship DB 組成 CONTEXT，每筆資料有編號 [n]。
+2. 模型只能從 CONTEXT 挑學校 id、必須引用 [n]，回傳 JSON；解析失敗就改顯示純文字。
+3. 三個規則式 agent 檢查：Fact-check（id 與引用存在）、Feasibility（Safety 必須全部符合、截止日與計畫日期不在過去）、Guardrail（prompt injection、保證錄取、洩漏 prompt）。
+4. 有問題就把草稿退回模型修正一次，仍有問題則自動修正並標示 ⚠。
+
+卡片上的學費、門檻、截止日都直接來自資料庫，不是模型寫的。
+
+### Demo 資料
+
+`system2.py` 最上面的 `DEMO_MODE = True` 會讀 `data/programs_demo.json` 和 `data/scholarships_demo.json`。這些是**虛構的學校與數字**，畫面上會標「demo data」。換成真資料：照同樣格式建立 `data/programs.json`、`data/scholarships.json`，再把 `DEMO_MODE` 改成 `False`。
+
+紀錄同時存在 `logs/runs.jsonl`（System 2 的草稿、修正和 System 1 比較都會各記一筆）。重新整理頁面後網頁上的紀錄會清空，但檔案會保留。
 
 ## 建議測試流程
 

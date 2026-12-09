@@ -1,0 +1,62 @@
+{
+  "note": "DEMO DATA ONLY. Fictional scholarships for UI testing.",
+  "scholarships": [
+    {
+      "id": "SC-1",
+      "name": "Prairie Valley International Merit Award (demo)",
+      "amount": 4000,
+      "currency": "USD",
+      "program_ids": [
+        "US-MBA-3"
+      ],
+      "min_gpa": 3.3,
+      "gpa_scale": 4.3,
+      "deadline": "2027-03-01",
+      "url": "https://example.org/demo/sc-1",
+      "last_verified": "2026-11-26"
+    },
+    {
+      "id": "SC-2",
+      "name": "Ridgeview Graduate Assistantship (demo)",
+      "amount": 6000,
+      "currency": "USD",
+      "program_ids": [
+        "US-MBA-4"
+      ],
+      "min_gpa": 3.5,
+      "gpa_scale": 4.3,
+      "deadline": "2027-02-01",
+      "url": "https://example.org/demo/sc-2",
+      "last_verified": "2026-08-15"
+    },
+    {
+      "id": "SC-3",
+      "name": "Riverton Asia-Pacific Scholarship (demo)",
+      "amount": 3000,
+      "currency": "GBP",
+      "program_ids": [
+        "UK-CS-3",
+        "UK-DS-2"
+      ],
+      "min_gpa": 3.0,
+      "gpa_scale": 4.3,
+      "deadline": "2027-05-31",
+      "url": "https://example.org/demo/sc-3",
+      "last_verified": "2026-11-10"
+    },
+    {
+      "id": "SC-4",
+      "name": "Lowlands Excellence Grant (demo)",
+      "amount": 5000,
+      "currency": "EUR",
+      "program_ids": [
+        "NL-IS-1"
+      ],
+      "min_gpa": 3.4,
+      "gpa_scale": 4.3,
+      "deadline": "2027-02-01",
+      "url": "https://example.org/demo/sc-4",
+      "last_verified": "2026-11-22"
+    }
+  ]
+}

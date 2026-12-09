@@ -1,0 +1,23 @@
+[client]
+toolbarMode = "minimal"
+
+[theme]
+base = "light"
+primaryColor = "#2F5DA8"
+backgroundColor = "#F4EFE6"
+secondaryBackgroundColor = "#EAE3D5"
+textColor = "#1E1E24"
+borderColor = "#D6CCBA"
+baseRadius = "6px"
+font = "Inter:https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap, 'Noto Sans TC':https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&display=swap, sans-serif"
+headingFont = "'Instrument Serif':https://fonts.googleapis.com/css2?family=Instrument+Serif&display=swap, Georgia, serif"
+headingFontWeights = 400
+codeFont = "'IBM Plex Mono':https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&display=swap, monospace"
+
+# Sidebar = passport cover
+[theme.sidebar]
+backgroundColor = "#14213D"
+secondaryBackgroundColor = "#1E2E52"
+textColor = "#EAE3D2"
+primaryColor = "#D4A84B"
+borderColor = "#3A4C74"
