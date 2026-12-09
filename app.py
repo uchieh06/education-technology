@@ -594,7 +594,7 @@ def data_page():
     body = "".join(f'<div class="row"><div class="k">{k}</div><div class="v">{esc(v)}</div></div>' for k, v in rows)
     st.html(
         f'<div class="datapage"><div class="head"><span>PASSPORT · TWN</span><span>DATA PAGE</span></div>'
-        f'<div class="seal">VERIFIED<br>HOLDER</div>{body}'
+        f'<div class="seal">PROFILE<br>IN<br>SESSION</div>{body}'
         f'<div class="mrz">{esc(line1)}<br>{esc(line2)}</div></div>'
     )
 
