@@ -1,5 +1,6 @@
-streamlit>=1.40
+streamlit>=1.48
 python-dotenv
+mcp>=1.10,<2   # official MCP SDK; FastMCP lives in 1.x (2.x renamed it)
 # install only the one you use:
 openai
 anthropic

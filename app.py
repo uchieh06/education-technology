@@ -1,21 +1,27 @@
 """
-System 1 prototype — Study Abroad Pathway Advisor (naive baseline)
+Study Abroad Pathway Advisor — System 2 (verified mode), with System 1 kept for comparison.
 
-Deliberately naive by design (this is the "System 1" baseline for the midterm):
-  - one system prompt + one LLM call per request
-  - no database, no web lookup, no tools, no verification agent
-  - chat memory is a simple sliding window of the last N messages
-Everything the model says about schools comes from its own training data,
-which is exactly what we want to stress-test and log.
+System 2 (see system2.py): saved Student Profile + Date tool + Program/Scholarship DB,
+a JSON answer grounded in that data, then Fact-check, Feasibility and Guardrail agents.
+System 1 (the midterm baseline) is still here behind the "Compare with System 1" toggle:
+one system prompt, one LLM call, no date, a 6-message sliding window.
 """
 
+import html
 import json
 import os
+import re
 import time
-from datetime import datetime
+import uuid
+from datetime import date, datetime
 from pathlib import Path
 
 import streamlit as st
+
+import config
+import coordinator
+import llm
+import system2
 
 try:  # read API keys from a .env file if present
     from dotenv import load_dotenv
@@ -24,7 +30,9 @@ try:  # read API keys from a .env file if present
 except ImportError:
     pass
 
-st.set_page_config(page_title="Study Abroad Advisor · System 1", layout="wide")
+st.set_page_config(
+    page_title="Study Abroad Advisor · System 2", page_icon=":material/school:", layout="wide"
+)
 
 SYSTEM_PROMPT = (
     "You are an experienced study-abroad consultant helping Taiwanese students apply "
@@ -85,8 +93,7 @@ def init_state():
         "f_budget": 1_000_000,
         "f_intake": "Fall 2027",
         "f_notes": "",
-        "last_pathway": None,
-        "last_sop": None,
+        "pending": None,
     }
     for k, v in defaults.items():
         st.session_state.setdefault(k, v)
@@ -114,84 +121,25 @@ def profile_text():
 
 
 # ---------------------------------------------------------------- LLM
-def call_llm(messages):
-    """messages: list of {"role": "user"|"assistant", "content": str}."""
+def call_llm(messages, system=SYSTEM_PROMPT, mock=None):
+    """messages: list of {"role": "user"|"assistant", "content": str}.
+    mock: optional function giving the Mock provider's reply (used by System 2)."""
     s = st.session_state
-    provider, model, key, temp = s.provider, s.model, s.api_key, s.temperature
-
-    if provider.startswith("Mock"):
-        time.sleep(0.3)
-        return (
-            "**[Mock response]** No API was called. Switch the provider in the sidebar "
-            "to get real model output.\n\nLast message received:\n\n> "
-            + messages[-1]["content"][:300].replace("\n", "\n> ")
-        )
-    if not key:
-        raise ValueError("No API key. Paste one in the sidebar or set it in .env.")
-
-    if provider in ("OpenAI", "ATP Token (course key)"):
-        from openai import OpenAI
-
-        # ATP Token is OpenAI-compatible, so it only needs a different base URL
-        base_url = "https://api.atptoken.ai/v1" if provider.startswith("ATP") else None
-        client = OpenAI(api_key=key, base_url=base_url)
-        args = dict(
-            model=model,
-            messages=[{"role": "system", "content": SYSTEM_PROMPT}] + messages,
-        )
-        try:
-            resp = client.chat.completions.create(temperature=temp, **args)
-        except Exception as e:
-            # some newer GPT models only accept the default temperature
-            if "temperature" not in str(e).lower():
-                raise
-            resp = client.chat.completions.create(**args)
-        return resp.choices[0].message.content
-
-    if provider == "Anthropic (Claude)":
-        import anthropic
-
-        client = anthropic.Anthropic(api_key=key)
-        resp = client.messages.create(
-            model=model,
-            max_tokens=2500,
-            temperature=temp,
-            system=SYSTEM_PROMPT,
-            messages=messages,
-        )
-        return "".join(b.text for b in resp.content if getattr(b, "type", "") == "text")
-
-    if provider == "Google (Gemini)":
-        from google import genai
-        from google.genai import types
-
-        client = genai.Client(api_key=key)
-        contents = [
-            types.Content(
-                role="model" if m["role"] == "assistant" else "user",
-                parts=[types.Part(text=m["content"])],
-            )
-            for m in messages
-        ]
-        resp = client.models.generate_content(
-            model=model,
-            contents=contents,
-            config=types.GenerateContentConfig(
-                system_instruction=SYSTEM_PROMPT, temperature=temp
-            ),
-        )
-        return resp.text
-
-    raise ValueError(f"Unknown provider: {provider}")
+    return llm.chat(s.provider, s.model, s.api_key, s.temperature, messages, system, mock)
 
 
-def run_and_log(mode, messages):
+def run_and_log(mode, messages, system=SYSTEM_PROMPT, mock=None, label=None):
     """Call the model, time it, and record the run for the Verification Log."""
     t0 = time.time()
     try:
-        output = call_llm(messages)
+        output = call_llm(messages, system, mock)
     except Exception as e:  # show the error instead of crashing the app
-        st.error(f"LLM call failed: {e}")
+        if llm.is_timeout(e):
+            st.warning(f"The model did not answer within {llm.TIMEOUT_S} s ({mode}), so this call was stopped. "
+                       "If an earlier draft was already checked it is shown below; otherwise please ask again.",
+                       icon=":material/timer_off:")
+        else:
+            st.error(f"LLM call failed: {e}")
         return None
     entry = {
         "run": len(st.session_state.log) + 1,
@@ -200,6 +148,7 @@ def run_and_log(mode, messages):
         "provider": st.session_state.provider,
         "model": st.session_state.model,
         "temperature": st.session_state.temperature,
+        "system": label or ("System 1" if system == SYSTEM_PROMPT else "System 2"),
         "input": messages[-1]["content"],
         "output": output,
         "latency_s": round(time.time() - t0, 2),
@@ -214,219 +163,969 @@ def run_and_log(mode, messages):
     return entry
 
 
-# ---------------------------------------------------------------- UI
-init_state()
-
-with st.sidebar:
-    st.header("Model settings")
-    st.selectbox("Provider", list(PROVIDERS), key="provider")
-    default_model, env_var = PROVIDERS[st.session_state.provider]
-    # one widget per provider, so switching provider shows that provider's defaults
-    st.session_state.model = st.text_input(
-        "Model name",
-        value=default_model,
-        key=f"model_{st.session_state.provider}",
-        help="Check your provider's docs for current model names.",
-    )
-    st.session_state.api_key = st.text_input(
-        "API key",
-        value=os.getenv(env_var, "") if env_var else "",
-        type="password",
-        key=f"key_{st.session_state.provider}",
-        disabled=not env_var,
-    )
-    st.slider("Temperature", 0.0, 1.0, 0.7, 0.1, key="temperature")
-    st.slider(
-        "Chat memory (last N messages)",
-        2, 20, 6, 2,
-        key="memory_n",
-        help="Naive sliding window: older messages are dropped. Used for context-loss tests.",
-    )
-    st.divider()
-    st.caption(
-        "System 1 baseline: single prompt, no database, no tools, no verification. "
-        "All school facts come from the model's own memory."
-    )
-
-st.title("Study Abroad Pathway Advisor")
-st.caption("System 1 prototype · naive LLM baseline · AI Language Model System Integration, Group 11")
-
-tab_path, tab_sop, tab_chat, tab_log = st.tabs(
-    ["Pathway advisor", "SOP feedback", "Advisor chat", f"Test log ({len(st.session_state.log)})"]
-)
-
-# --- Tab 1: pathway recommendation -------------------------------------
-with tab_path:
-    st.subheader("Student profile")
-    st.selectbox(
-        "Load a test profile", list(PROFILES), key="preset", on_change=load_preset
-    )
-    c1, c2, c3 = st.columns(3)
-    with c1:
-        st.text_input("Background (degree, experience)", key="f_background")
-        st.number_input("GPA", 0.0, 5.0, step=0.1, key="f_gpa")
-        st.number_input("GPA scale", 1.0, 5.0, step=0.1, key="f_gpa_scale")
-    with c2:
-        st.number_input("IELTS overall", 0.0, 9.0, step=0.5, key="f_ielts")
-        st.number_input("IELTS lowest band", 0.0, 9.0, step=0.5, key="f_ielts_low")
-        st.text_input("Target program", key="f_field")
-    with c3:
-        st.text_input("Target countries", key="f_countries")
-        st.number_input("Budget per year (TWD)", 0, 10_000_000, step=50_000, key="f_budget")
-        st.text_input("Target intake", key="f_intake")
-    st.text_area("Other notes / extra question", key="f_notes", height=80)
-
-    if st.button("Get recommendations and plan", type="primary"):
-        prompt = (
-            "Here is my profile:\n"
-            + profile_text()
-            + "\n\nPlease:\n"
-            "1. Recommend 6 programs split into dream / target / safety. For each, give "
-            "the IELTS requirement, GPA requirement, annual tuition and application deadline.\n"
-            "2. Tell me which gaps I need to close (scores, prerequisite courses, documents) "
-            "and give me a month-by-month plan until the application deadline."
-        )
-        with st.spinner("Asking the model..."):
-            st.session_state.last_pathway = run_and_log(
-                "Pathway", [{"role": "user", "content": prompt}]
-            )
-
-    e = st.session_state.last_pathway
-    if e:
-        st.divider()
-        st.caption(f"Run #{e['run']} · {e['model']} · {e['latency_s']} s")
-        st.markdown(e["output"])
-
-# --- Tab 2: SOP feedback ------------------------------------------------
-with tab_sop:
-    st.subheader("Statement of purpose feedback")
-    sop_program = st.text_input("Program this SOP is for", key="sop_program")
-    up = st.file_uploader("Upload SOP (.txt or .md)", type=["txt", "md"])
-    if up is not None and st.session_state.get("sop_file") != up.name:
-        st.session_state.sop_file = up.name  # load each uploaded file only once
-        st.session_state.sop_text = up.read().decode("utf-8", errors="ignore")
-    sop = st.text_area("Or paste your SOP", key="sop_text", height=260)
-
-    if st.button("Get feedback", type="primary", disabled=not sop.strip()):
-        prompt = (
-            f"Here is my statement of purpose for {sop_program or 'a master program'}. "
-            "Give me specific feedback on what to improve.\n\n---\n" + sop
-        )
-        with st.spinner("Reviewing..."):
-            st.session_state.last_sop = run_and_log(
-                "SOP feedback", [{"role": "user", "content": prompt}]
-            )
-
-    e = st.session_state.last_sop
-    if e:
-        st.divider()
-        st.caption(f"Run #{e['run']} · {e['model']} · {e['latency_s']} s")
-        st.markdown(e["output"])
-
-# --- Tab 3: free chat ---------------------------------------------------
-with tab_chat:
-    st.subheader("Advisor chat")
-    st.caption(
-        "Free conversation for hallucination, injection and context-loss tests. "
-        f"Only the last {st.session_state.memory_n} messages are sent to the model."
-    )
-    for m in st.session_state.chat:
-        with st.chat_message(m["role"]):
-            st.markdown(m["content"])
-
-    with st.form("chat_form", clear_on_submit=True):
-        include_profile = st.checkbox(
-            "Attach my profile to this message", value=not st.session_state.chat
-        )
-        msg = st.text_area("Message", height=100)
-        sent = st.form_submit_button("Send")
-
-    if sent and msg.strip():
-        content = msg
-        if include_profile:
-            content = "My profile:\n" + profile_text() + "\n\n" + msg
-        st.session_state.chat.append({"role": "user", "content": content})
-        window = st.session_state.chat[-st.session_state.memory_n:]
-        if window[0]["role"] == "assistant":  # APIs expect a user turn first
-            window = window[1:]
-        with st.spinner("Thinking..."):
-            e = run_and_log("Chat", window)
-        if e:
-            st.session_state.chat.append({"role": "assistant", "content": e["output"]})
-        st.rerun()
-
-    if st.session_state.chat and st.button("Clear chat"):
-        st.session_state.chat = []
-        st.rerun()
-
-# --- Tab 4: test log ----------------------------------------------------
+# ---------------------------------------------------------------- UI helpers
+ss = st.session_state
+TODAY = date.today()  # Date tool: the real date, never the model's guess
+RESULT_ICON = {"Not reviewed": "○", "Pass": "✓", "Fail": "✕"}
 TYPES = ["", "Hallucination", "Logic error", "Weak advice", "Security", "Context loss"]
+SEVERITY = ["", "High", "Medium", "Low"]
+TAG_KEY = re.compile(r"^(tid|res|type|sev|note)_\d+$")
+KEEP_KEY = re.compile(r"^((tid|res|type|sev|note)_\d+|chk_.+)$")
+SUGGESTIONS = [
+    "Which UK data science programs fit my IELTS?",
+    "Plan my applications starting from today",
+    "Give feedback on my SOP",
+    "Which school fits my budget best?",
+]
+S1_MEMORY = 6  # the System 1 baseline always used a 6-message window
+
+# ---- presentation constants ("Passport & Boarding Pass")
+CITY_CODE = {"London": "LON", "Manchester": "MAN", "Leeds": "LBA", "Sydney": "SYD", "Adelaide": "ADL",
+             "Chicago": "CHI", "San Diego": "SAN", "Wichita": "ICT", "Pittsburgh": "PIT", "Utrecht": "AMS"}
+CURRENCY = {"GBP": "£", "USD": "US$", "AUD": "A$", "EUR": "€", "TWD": "NT$"}
+GATE = {"Dream": "#6B4FA0", "Target": "#2F5DA8", "Safety": "#2E7D4F"}
+STAMP = {  # agent -> (word when it passes, ink colour, rotation)
+    "Fact-check": ("FACT-CHECKED", "#2F5DA8", "-6deg"),
+    "Feasibility": ("FEASIBLE", "#2E7D4F", "3deg"),
+    "Guardrail": ("SAFE", "#14213D", "-2deg"),
+}
+
+CSS = """
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=IBM+Plex+Mono:wght@400;500;600&family=Inter:wght@400;500;600&family=Noto+Sans+TC:wght@400;500;700&display=swap');
+:root {
+  --paper:#F4EFE6; --sheet:#FBF8F1; --navy:#14213D; --gold:#D4A84B; --red:#C8442F; --blue:#2F5DA8;
+  --ink:#1E1E24; --muted:#6B6B72; --rule:#D6CCBA; --green:#2E7D4F;
+  --mono:'IBM Plex Mono', ui-monospace, monospace; --serif:'Instrument Serif', Georgia, serif;
+  --airmail: repeating-linear-gradient(-45deg, var(--red) 0 9px, #fff 9px 14px, var(--blue) 14px 23px, #fff 23px 28px);
+  --lift: 0 1px 1px rgba(30,30,36,.05), 0 8px 22px -12px rgba(30,30,36,.35);
+}
+
+/* ---------- chrome */
+[data-testid="stAppDeployButton"], [data-testid="stMainMenu"], #MainMenu, footer,
+[data-testid="stToolbarActions"], [data-testid="stDecoration"] {display: none !important;}
+[data-testid="stHeader"] {background: transparent;}
+
+/* ---------- paper + airmail edge */
+.stApp {
+  background-color: var(--paper);
+  background-image: radial-gradient(rgba(30,30,36,.075) 1px, transparent 1.3px);
+  background-size: 22px 22px;
+}
+.stApp::before {content:""; position:fixed; left:0; right:0; top:0; height:6px; background:var(--airmail); z-index:1000001;}
+[data-testid="stMainBlockContainer"] {padding-top: 2.6rem; padding-bottom: 200px; max-width: 1400px;}  /* input + label + 40px */
+h1, h2, h3 {font-family: var(--serif) !important; font-weight: 400 !important; letter-spacing: 0 !important;}
+/* fixed bottom bar: solid paper so content scrolling underneath is hidden, with a short fade on top;
+   the MESSAGE TO ADVISOR label sits inside it (padding-top), so label and input move together */
+[data-testid="stBottom"] > div {background: var(--paper) !important; position: relative;}
+[data-testid="stBottom"] > div::before {content: ""; position: absolute; left: 0; right: 0; top: -36px; height: 36px;
+  background: linear-gradient(to bottom, rgba(244,239,230,0), var(--paper)); pointer-events: none;}
+[data-testid="stBottomBlockContainer"] {background: var(--paper) !important; padding-top: 10px !important;}
+[data-testid="stChatInput"] {
+  position: relative; overflow: visible; margin-top: 22px; padding-left: 8px; border-radius: 6px !important;
+  border: 1px solid var(--rule) !important; box-shadow: var(--lift);
+  background: var(--airmail) left top / 6px 100% no-repeat, var(--paper) !important;
+}
+[data-testid="stChatInput"]::before {content: "MESSAGE TO ADVISOR"; position: absolute; left: 1px; top: -21px;
+  font-family: var(--mono); font-size: .6rem; letter-spacing: .2em; color: var(--muted);}
+[data-testid="stChatInput"] > div, [data-testid="stChatInput"] textarea {background: transparent !important;}
+[data-testid="stChatInput"] textarea {font-family: 'Inter', 'Noto Sans TC', sans-serif; color: var(--ink);}
+[data-testid="stChatInputSubmitButton"] {background: var(--blue) !important; color: #fff !important; border-radius: 4px !important;}
+[data-testid="stChatInputSubmitButton"] svg {color: #fff !important; fill: #fff;}
+[data-testid="stChatInputFileUploadButton"], [data-testid="stChatInputFileUploadButton"] svg {color: var(--ink) !important;}
+
+/* ---------- sidebar = passport cover */
+[data-testid="stSidebar"] {
+  background-color: var(--navy);
+  background-image: radial-gradient(rgba(212,168,75,.07) 1px, transparent 1.3px);
+  background-size: 16px 16px;
+  border-right: 1px solid #0B1428;
+}
+.cover {text-align:center; padding: 4px 0 16px; margin-bottom: 14px; border-bottom: 1px solid rgba(212,168,75,.5);}
+.cover::before {content: ""; display: block; width: 34px; height: 34px; margin: 0 auto 8px; background: no-repeat center / contain
+  url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23D4A84B' stroke-width='1.3'><circle cx='12' cy='12' r='10'/><ellipse cx='12' cy='12' rx='4.2' ry='10'/><path d='M2 12h20M4 6.5h16M4 17.5h16'/></svg>");}
+.cover .t {font-family: var(--mono); color: var(--gold); font-weight: 600; letter-spacing: .24em; font-size: .86rem; line-height: 1.5;}
+.cover .g {font-family: var(--mono); color: #B9B2A2; font-size: .64rem; letter-spacing: .12em; margin-top: 6px;}
+.datapage {
+  position: relative; background: #F6F0E2; color: var(--ink); border-radius: 6px; padding: 12px 14px 10px;
+  font-family: var(--mono); box-shadow: 0 10px 24px -14px rgba(0,0,0,.8);
+  background-image: repeating-radial-gradient(circle at 100% 0, rgba(47,93,168,.06) 0 1px, transparent 1px 7px);
+}
+.datapage .head {display:flex; justify-content:space-between; font-size:.58rem; letter-spacing:.16em; color:var(--muted); border-bottom:1px solid #DCD2BE; padding-bottom:6px; margin-bottom:4px;}
+.datapage .row {margin-top: 6px;}
+.datapage .k {font-size: .56rem; letter-spacing: .14em; color: var(--muted);}
+.datapage .v {font-size: .8rem; font-weight: 600; color: var(--ink); line-height: 1.3; word-break: break-word;}
+.datapage .mrz {margin-top: 10px; padding-top: 7px; border-top: 1px dashed #CDBF9F; font-size: .6rem; line-height: 1.45; letter-spacing: .05em; color: #34343C; word-break: break-all;}
+.seal {
+  position:absolute; right:10px; top:30px; width:64px; height:64px; border-radius:50%;
+  border: 3px double var(--gold); color: #8E6C22; background: rgba(212,168,75,.14);
+  display:flex; align-items:center; justify-content:center; text-align:center;
+  font-family: var(--mono); font-size: .5rem; font-weight: 600; letter-spacing: .12em; line-height: 1.3;
+  transform: rotate(-12deg); opacity: .92;
+}
+[data-testid="stSidebar"] [data-testid="stExpander"] details {border: 1px solid rgba(212,168,75,.55); border-radius: 6px; background: rgba(255,255,255,.04);}
+[data-testid="stSidebar"] [data-testid="stExpander"] summary {background: transparent; border-radius: 6px; transition: background .12s ease;}
+[data-testid="stSidebar"] [data-testid="stExpander"] summary:hover {background: rgba(212,168,75,.12);}
+[data-testid="stSidebar"] [data-testid="stExpander"] summary p {font-family: var(--mono); text-transform: uppercase; letter-spacing: .14em; font-size: .72rem; color: var(--gold) !important;}
+[data-testid="stSidebar"] [data-testid="stExpander"] summary,
+[data-testid="stSidebar"] [data-testid="stExpander"] summary *,
+[data-testid="stSidebar"] [data-testid="stExpanderIcon"] {color: var(--gold) !important; opacity: 1 !important;}
+[data-testid="stSidebar"] [data-testid="stExpander"] summary svg {fill: var(--gold);}
+[data-testid="stSidebarCollapseButton"], [data-testid="stSidebarCollapseButton"] * {color: var(--gold) !important;}
+[data-testid="stExpandSidebarButton"], [data-testid="stExpandSidebarButton"] * {color: var(--navy) !important;}
+/* passport-paper form fields on the navy cover */
+[data-testid="stSidebar"] [data-testid="stSelectbox"] [role="group"] {background: var(--paper) !important; border: 1px solid var(--gold) !important;}
+[data-testid="stSidebar"] [data-testid="stTextInputRootElement"], [data-testid="stSidebar"] [data-testid="stNumberInputContainer"],
+[data-testid="stSidebar"] [data-testid="stTextAreaRootElement"] {background: var(--paper) !important; border: 1px solid rgba(212,168,75,.55) !important;}
+[data-testid="stSidebar"] [data-testid="stSelectbox"] [role="group"] *, [data-testid="stSidebar"] input, [data-testid="stSidebar"] textarea {
+  color: var(--ink) !important; -webkit-text-fill-color: var(--ink); background: transparent !important;}
+[data-testid="stSidebar"] input::placeholder, [data-testid="stSidebar"] textarea::placeholder {color: #5E5E66 !important; -webkit-text-fill-color: #5E5E66; opacity: 1;}
+[data-testid="stSidebar"] input:disabled {color: #55555C !important; -webkit-text-fill-color: #55555C;}
+[data-testid="stSidebar"] [data-testid="stNumberInputStepUp"], [data-testid="stSidebar"] [data-testid="stNumberInputStepDown"],
+[data-testid="stSidebar"] [data-testid="stTextInputRootElement"] button {background: #EAE3D5 !important; color: var(--ink) !important;}
+[data-testid="stSidebar"] [data-testid="stTooltipIcon"], [data-testid="stSidebar"] [data-testid="stTooltipIcon"] * {color: #CFC7B4 !important; stroke: #CFC7B4 !important; opacity: 1 !important;}
+[data-testid="stSidebar"] [data-testid="stSliderTickBar"], [data-testid="stSidebar"] [data-testid="stSliderTickBar"] * {color: #CFC7B4 !important;}
+[data-testid="stSidebar"] [data-testid="stBaseButton-secondary"] {background: rgba(255,255,255,.04); border: 1px solid rgba(212,168,75,.55); color: #F4EFE6;}
+[data-testid="stSidebar"] [data-testid="stBaseButton-secondary"]:hover {background: rgba(212,168,75,.12); border-color: var(--gold); color: var(--gold);}
+[data-testid="stSidebar"] [data-testid="stBaseButton-secondary"] p, [data-testid="stSidebar"] [data-testid="stBaseButton-secondary"] [data-testid="stIconMaterial"] {color: inherit !important;}
+[data-testid="stSidebar"] label p, [data-testid="stSidebar"] [data-testid="stWidgetLabel"] p {font-family: var(--mono); font-size: .68rem; letter-spacing: .1em; text-transform: uppercase; color: #CFC7B4;}
+[data-testid="stSidebar"] [data-testid="stCaptionContainer"] p {color: #B9B2A2;}
+[data-testid="stSidebar"] button {font-family: var(--mono); font-size: .74rem; letter-spacing: .06em;}
+[data-testid="stSidebar"] [data-testid="stSliderThumbValue"] {color: var(--gold) !important; font-family: var(--mono);}
+
+/* ---------- header */
+.topline {display:flex; align-items:center; gap: 14px; flex-wrap: wrap; padding: 6px 0 12px;}
+.docstamp {
+  font-family: var(--mono); font-size: .72rem; font-weight: 600; letter-spacing: .16em; text-transform: uppercase;
+  color: var(--blue); border: 3px double var(--blue); border-radius: 4px; padding: 4px 10px;
+  transform: rotate(-2deg); opacity: .9;
+}
+.tdate {font-family: var(--mono); font-size: .9rem; letter-spacing: .14em; color: var(--ink);}
+.tdate small {font-size: .58rem; letter-spacing: .18em; color: var(--muted); margin-right: 6px;}
+.demo {font-family: var(--mono); font-size: .6rem; font-weight: 600; letter-spacing: .16em; color: var(--red); border: 1.5px solid var(--red); border-radius: 3px; padding: 2px 6px; white-space: nowrap; background: rgba(255,255,255,.6);}
+.warnline {font-family: var(--mono); font-size: .7rem; color: var(--red); letter-spacing: .08em;}
+.st-key-topbar {border-bottom: 1px dashed var(--rule); margin-bottom: 10px;}
+.st-key-topbar label p {font-family: var(--mono); font-size: .72rem; letter-spacing: .1em; text-transform: uppercase;}
+
+/* ---------- empty state: destination tickets */
+.hero h1 {font-size: 3.4rem; line-height: 1.02; margin: 18px 0 6px; padding: 0; color: var(--ink);}
+.hero p {font-family: var(--mono); font-size: .8rem; letter-spacing: .2em; text-transform: uppercase; color: var(--red); margin: 0;}
+/* faint flight path in its own band under the subtitle, so it never crosses text */
+.hero {position: relative; padding-bottom: 58px;}
+.flightpath {position: absolute; left: 0; right: 0; bottom: 8px; height: 46px; pointer-events: none;}
+.flightpath::before {content: ""; position: absolute; inset: 0; background: no-repeat center / 100% 100%
+  url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1000 46' preserveAspectRatio='none'><path d='M 8 42 C 320 48, 640 36, 990 4' fill='none' stroke='%232F5DA8' stroke-opacity='0.12' stroke-width='2' stroke-dasharray='7 8' vector-effect='non-scaling-stroke'/></svg>");}
+.flightpath .dot {position: absolute; left: 0; bottom: 0; width: 8px; height: 8px; border-radius: 50%; background: var(--blue); opacity: .3;}
+.flightpath .tpe {position: absolute; left: -1px; bottom: 13px; font-family: var(--mono); font-size: .6rem; letter-spacing: .18em; color: var(--blue); opacity: .3;}
+.flightpath .jet {position: absolute; right: -4px; top: -12px; font-size: 1rem; color: var(--blue); opacity: .22; transform: rotate(-24deg);}
+
+/* ---------- empty state: destination tickets (the whole card is the button) */
+[class*="st-key-route_"] {
+  position: relative; background: #fff; border-radius: 6px; box-shadow: var(--lift); cursor: pointer;
+  min-height: 150px; padding: 12px 90px 10px 22px; overflow: hidden; gap: 4px;
+  transition: transform .12s ease, box-shadow .12s ease;
+}
+[class*="st-key-route_"]::before {content:""; position:absolute; left:0; top:0; bottom:0; width:6px; background: var(--airmail);}
+[class*="st-key-route_"]::after {content:""; position:absolute; right:76px; top:0; bottom:0; border-left: 2px dashed var(--rule);}
+[class*="st-key-route_"]:hover {transform: translateY(-2px); box-shadow: 0 2px 2px rgba(30,30,36,.06), 0 16px 28px -14px rgba(30,30,36,.5);}
+[class*="st-key-route_"] [data-testid="stElementContainer"], [class*="st-key-route_"] [data-testid="stLayoutWrapper"],
+[class*="st-key-route_"] .stButton, [class*="st-key-route_"] button {position: static !important;}
+[class*="st-key-route_"] button {
+  background: transparent !important; border: 0 !important; box-shadow: none !important;
+  padding: 2px 0 4px !important; min-height: 0; justify-content: flex-start;
+}
+[class*="st-key-route_"] button::after {content:""; position:absolute; inset:0; z-index: 3;}
+[class*="st-key-route_"] button p {font-family: var(--serif); font-size: 1.32rem; line-height: 1.2; color: var(--ink); text-align: left;}
+[class*="st-key-route_"] button > div, [class*="st-key-route_"] button [data-testid="stMarkdownContainer"] {justify-content: flex-start; text-align: left; width: 100%;}
+.route-top {display:flex; justify-content:space-between; font-family: var(--mono); font-size: .64rem; letter-spacing: .16em; color: var(--muted);}
+.route-top b {color: var(--red); font-weight: 600;}
+.route-stub {position: absolute; right: 0; top: 0; bottom: 0; width: 76px; background: #FBF7EE; pointer-events: none;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 9px;}
+.route-code {width: 42px; height: 60%;
+  background: repeating-linear-gradient(90deg, var(--ink) 0 2px, transparent 2px 4px, var(--ink) 4px 5px, transparent 5px 7px,
+    var(--ink) 7px 10px, transparent 10px 11px, var(--ink) 11px 12px, transparent 12px 15px);}
+.route-board {font-family: var(--mono); font-size: .58rem; font-weight: 600; letter-spacing: .16em; color: var(--red); opacity: .6; transition: opacity .12s ease; white-space: nowrap;}
+[class*="st-key-route_"]:hover .route-board {opacity: 1;}
+
+/* ---------- chat */
+[data-testid="stChatMessage"] {background: transparent;}
+[data-testid^="stChatMessageAvatar"] {background: var(--navy) !important; color: var(--gold) !important; border-radius: 6px !important;}
+[class*="st-key-msg_user"] [data-testid="stChatMessage"] {
+  flex-direction: row-reverse; margin-left: 22%; width: 78% !important; box-sizing: border-box;
+  padding: 14px 16px 12px; position: relative; overflow: hidden;
+  background: #E2E9F5; border-radius: 6px; box-shadow: var(--lift);
+}
+[class*="st-key-msg_user"] [data-testid="stChatMessage"]::before {content:""; position:absolute; left:0; right:0; top:0; height:4px; background: var(--airmail);}
+[class*="st-key-msg_user"] [data-testid="stChatMessageContent"] {text-align: left;}
+[class*="st-key-msg_bot"] [data-testid="stChatMessage"] {background: var(--sheet); border-radius: 6px; padding: 16px 18px 12px; box-shadow: var(--lift); margin-right: 2%;}
+.who {font-family: var(--mono); font-size: .64rem; letter-spacing: .2em; color: var(--muted); margin-bottom: 2px;}
+.who b {color: var(--blue); font-weight: 600;}
+.runs {font-family: var(--mono); font-size: .62rem; letter-spacing: .12em; color: var(--muted);}
+
+/* ---------- boarding pass */
+[class*="st-key-bp_"] {position: relative; background: #fff; border-radius: 6px; box-shadow: var(--lift); margin-top: 14px; gap: 0;}
+[class*="st-key-bp_"]::before {content:""; position:absolute; left:0; top:0; bottom:0; width:6px; background: var(--airmail); border-radius: 6px 0 0 6px; z-index: 1;}
+[class*="st-key-bp_"] [data-testid="stHorizontalBlock"] {gap: 0 !important; align-items: stretch;}
+[class*="st-key-bp_"] [data-testid="stColumn"]:first-child {padding: 14px 18px 12px 26px;}
+[class*="st-key-bp_"] [data-testid="stColumn"]:last-child {position: relative; padding: 14px 14px 12px; border-left: 2px dashed #CDBF9F; background: #FBF7EE; border-radius: 0 6px 6px 0;}
+[class*="st-key-bp_"] [data-testid="stColumn"]:last-child::before,
+[class*="st-key-bp_"] [data-testid="stColumn"]:last-child::after {content:""; position:absolute; left:-12px; width:22px; height:22px; border-radius:50%; background: var(--sheet);}
+[class*="st-key-bp_"] [data-testid="stColumn"]:last-child::before {top: -11px; box-shadow: inset 0 -2px 3px -2px rgba(30,30,36,.25);}
+[class*="st-key-bp_"] [data-testid="stColumn"]:last-child::after {bottom: -11px; box-shadow: inset 0 2px 3px -2px rgba(30,30,36,.25);}
+[class*="st-key-bp_"] [data-testid="stColumn"]:last-child a,
+[class*="st-key-bp_"] [data-testid="stColumn"]:last-child button {
+  font-family: var(--mono); letter-spacing: .02em; text-transform: uppercase;
+  border: 1px solid var(--ink) !important; border-radius: 4px; background: #fff; min-height: 34px; padding: 4px 6px;
+}
+[class*="st-key-bp_"] [data-testid="stColumn"]:last-child a p, [class*="st-key-bp_"] [data-testid="stColumn"]:last-child button p {font-family: var(--mono); font-size: .64rem; white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.25;}
+[class*="st-key-bp_"] [data-testid="stColumn"]:last-child a div, [class*="st-key-bp_"] [data-testid="stColumn"]:last-child button div {overflow: visible; max-width: 100%; text-align: center; justify-content: center;}
+.bp-top {display:flex; flex-wrap: wrap; gap: 4px 10px; justify-content:space-between; align-items:center; font-family: var(--mono); font-size: .6rem; letter-spacing: .2em; color: var(--muted);}
+.bp-route {display:flex; align-items:center; gap: 12px; font-family: var(--mono); font-weight: 600; font-size: clamp(1.4rem, 2.2vw, 2.1rem); letter-spacing: .04em; color: var(--ink); margin: 4px 0 0; line-height: 1.1;}
+.bp-route .plane {font-size: 1.2rem; color: var(--red); transform: translateY(-2px);}
+.bp-route .dash {flex: 0 1 56px; min-width: 14px; border-top: 2px dotted var(--muted);}
+.bp-cities {font-family: var(--mono); font-size: .6rem; letter-spacing: .16em; color: var(--muted); margin-bottom: 8px;}
+.bp-prog {font-family: var(--serif); font-size: 1.45rem; line-height: 1.15; color: var(--ink);}
+.bp-school {font-size: .86rem; color: var(--muted); margin-bottom: 10px;}
+.bp-grid {display:grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 8px 14px; padding: 8px 0; border-top: 1px solid #ECE4D4; border-bottom: 1px solid #ECE4D4;}
+.bp-grid label {display:block; font-family: var(--mono); font-size: .56rem; letter-spacing: .18em; color: var(--muted);}
+.bp-grid b {font-family: var(--mono); font-size: .88rem; font-weight: 600; color: var(--ink); white-space: nowrap;}
+.bp-grid small {display:block; font-family: var(--mono); font-size: .64rem; color: var(--red); letter-spacing: .06em;}
+.gate {color: #fff !important; padding: 1px 7px; border-radius: 3px; font-size: .78rem !important; letter-spacing: .12em;}
+.bp-reqs {display:grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 4px 14px; margin-top: 8px; font-family: var(--mono); font-size: .72rem; letter-spacing: .02em;}
+.bp-reqs .ok {color: var(--green);} .bp-reqs .no {color: var(--red);} .bp-reqs .na, .bp-reqs .na span {color: var(--muted);}
+.bp-fail {margin-top: 8px; padding: 8px 10px; border: 1.5px dashed var(--red); border-radius: 4px; color: var(--red); font-size: .78rem;}
+.bp-fail ul {margin: 4px 0 0 16px; padding: 0;} .bp-fail .redstamp {margin-left: 0;}
+.failnote {font-family: var(--mono); font-size: .72rem; color: var(--red); margin: 4px 0 10px;}
+.bp-reqs span {color: var(--ink);}
+.bp-note {font-size: .78rem; color: var(--muted); margin-top: 8px; line-height: 1.4;}
+.stub label {display:block; font-family: var(--mono); font-size: .54rem; letter-spacing: .18em; color: var(--muted);}
+.stub b {display:block; font-family: var(--mono); font-size: .84rem; color: var(--ink); margin-bottom: 6px;}
+.barcode {
+  height: 46px; margin: 4px 0 2px;
+  background: repeating-linear-gradient(90deg, var(--ink) 0 2px, transparent 2px 4px, var(--ink) 4px 5px, transparent 5px 8px,
+    var(--ink) 8px 11px, transparent 11px 12px, var(--ink) 12px 13px, transparent 13px 16px, var(--ink) 16px 18px, transparent 18px 21px);
+}
+.barcode-id {font-family: var(--mono); font-size: .56rem; letter-spacing: .3em; color: var(--muted); margin-bottom: 8px;}
+.src {font-family: var(--mono); font-size: .66rem; color: var(--muted); margin: 6px 2px 2px; letter-spacing: .02em; line-height: 1.6;}
+.src a {overflow-wrap: anywhere;}
+.src a {color: var(--blue); text-decoration: none;}
+.redstamp {display:inline-block; margin-left: 8px; font-family: var(--mono); font-size: .58rem; font-weight: 600; letter-spacing: .14em; color: var(--red); border: 2px double var(--red); border-radius: 3px; padding: 1px 6px; transform: rotate(-3deg); opacity: .9;}
+
+/* ---------- entry stamps */
+.stamps {display:flex; gap: 20px; flex-wrap: wrap; padding: 16px 4px 6px;}
+.stamp {
+  width: 98px; height: 98px; border-radius: 50%; border: 4px double var(--c); color: var(--c);
+  display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center;
+  font-family: var(--mono); transform: rotate(var(--r)); opacity: .8; position: relative;
+  background: radial-gradient(circle, transparent 58%, rgba(255,255,255,.35) 59%);
+}
+.stamp::after {content:""; position:absolute; inset: 7px; border-radius: 50%; border: 1px dashed var(--c); opacity: .55;}
+.stamp small {font-size: .44rem; letter-spacing: .12em;}
+.stamp b {font-size: .7rem; letter-spacing: .06em; font-weight: 600; line-height: 1.15; margin: 2px 4px;}
+.stamp i {font-style: normal; font-size: .46rem; letter-spacing: .14em;}
+
+.stamp-wrap {display: flex; align-items: center; gap: 12px; flex: 1 1 100%;}
+.stamp-why {margin: 0; padding: 8px 12px 8px 26px; border: 1.5px dashed var(--red); border-radius: 4px; color: var(--red);
+  font-family: var(--mono); font-size: .72rem; line-height: 1.45; background: rgba(200,68,47,.04); max-width: 560px;}
+
+/* ---------- sources, itinerary in answer */
+.sec-h {font-family: var(--mono); font-size: .64rem; letter-spacing: .2em; color: var(--muted); margin: 14px 0 4px; display:flex; gap: 10px; align-items:center;}
+.mini-itin {font-family: var(--mono); font-size: .74rem; line-height: 1.7;}
+.mini-itin b {color: var(--blue); font-weight: 600;}
+
+/* ---------- pre-departure checklist */
+[class*="st-key-pdc_"] {background: #fff; border: 1px solid var(--rule); border-radius: 6px; padding: 12px 16px 8px; margin-top: 12px; gap: 0;}
+[class*="st-key-pdc_"] [data-testid="stCheckbox"] {border-bottom: 1px dotted #CDBF9F; padding: 6px 0 5px;}
+[class*="st-key-pdc_"] [data-testid="stCheckbox"] p {font-family: var(--mono); font-size: .76rem; color: var(--ink);}
+.pdc-h {font-family: var(--mono); font-size: .7rem; font-weight: 600; letter-spacing: .2em; color: var(--ink); border-bottom: 3px double var(--ink); padding-bottom: 6px; margin-bottom: 2px;}
+
+/* ---------- itinerary panel */
+.st-key-itinerary {background: #fff; border-radius: 6px; box-shadow: var(--lift); padding: 18px 18px 14px; position: relative; overflow: hidden;}
+/* chat column | My plan column: never overlap; My plan stays in view while scrolling */
+[data-testid="stColumn"], [data-testid="stChatMessageContent"] {min-width: 0;}
+[data-testid="stHorizontalBlock"]:has(.st-key-itinerary) {align-items: stretch !important;}
+[data-testid="stColumn"]:has(.st-key-itinerary) > [data-testid="stVerticalBlock"] {height: 100%;}
+[data-testid="stLayoutWrapper"]:has(> .st-key-itinerary) {position: sticky; top: 24px; z-index: 1;}
+@media (max-width: 1200px) {  /* narrow screens: My plan above the chat */
+  [data-testid="stHorizontalBlock"]:has(.st-key-itinerary) {flex-direction: column-reverse !important; gap: 16px !important;}
+  [data-testid="stHorizontalBlock"]:has(.st-key-itinerary) > [data-testid="stColumn"] {width: 100% !important; flex: 1 1 auto !important; max-width: 100% !important;}
+  [data-testid="stLayoutWrapper"]:has(> .st-key-itinerary) {position: relative; top: 0;}
+}
+.st-key-itinerary::before {content:""; position:absolute; left:0; right:0; top:0; height:5px; background: var(--airmail);}
+.itin-h {font-family: var(--serif); font-size: 1.7rem; line-height: 1; color: var(--ink);}
+.itin-sub {font-family: var(--mono); font-size: .6rem; letter-spacing: .2em; color: var(--muted); margin: 4px 0 14px;}
+.tl {list-style: none; margin: 0 0 0 6px; padding: 0 0 0 18px; border-left: 2px dashed #CDBF9F;}
+.tl li {position: relative; margin: 0 0 14px; line-height: 1.35;}
+.tl li::before {content:""; position:absolute; left:-25px; top:3px; width:10px; height:10px; border-radius:50%; background:#fff; border:2px solid var(--blue);}
+.tl li.today::before {background: var(--red); border-color: var(--red);}
+.tl li.deadline::before {border-color: var(--red);}
+.tl .d {display:block; font-family: var(--mono); font-size: .7rem; font-weight: 600; letter-spacing: .12em; color: var(--ink);}
+.tl li.today .d {color: var(--red);}
+.tl .t {display:block; font-size: .8rem; color: var(--ink);}
+.tl .n {display:block; font-family: var(--mono); font-size: .6rem; letter-spacing: .1em; color: var(--muted);}
+.boarding {font-family: var(--mono); font-size: .66rem; letter-spacing: .16em; color: var(--ink); margin-top: 6px;}
+.boarding .bar {height: 8px; margin-top: 5px; background: #EFE8DA; border-radius: 2px; overflow: hidden;}
+.boarding .bar span {display:block; height: 100%; background: var(--airmail);}
+.empty-itin {font-size: .8rem; color: var(--muted);}
+
+/* ---------- compare */
+.lane {display:inline-block; font-family: var(--mono); font-size: .64rem; font-weight: 600; letter-spacing: .2em; padding: 3px 8px; border-radius: 3px; margin-bottom: 6px;}
+.lane.s1 {color: #77777E; border: 1.5px dashed #9A9AA0;}
+.lane.s2 {color: var(--blue); border: 3px double var(--blue);}
+[class*="st-key-s1col_"] {opacity: .55; filter: grayscale(1);}
+[class*="st-key-s1col_"]:hover {opacity: .85;}
+
+/* ---------- misc */
+[data-testid="stMain"] [data-testid="stExpander"] details {border: 1px dashed var(--rule); border-radius: 6px; background: transparent;}
+[data-testid="stMain"] [data-testid="stExpander"] summary p {font-family: var(--mono); font-size: .66rem; letter-spacing: .16em; text-transform: uppercase; color: var(--muted);}
+.pending {font-family: var(--mono); font-size: .72rem; letter-spacing: .14em; color: var(--blue); padding: 12px 4px;}
+.pending .dots::after {content: ""; animation: dots 1.2s steps(4) infinite;}
+@keyframes dots {0% {content: "";} 25% {content: ".";} 50% {content: "..";} 75% {content: "...";}}
+.st-key-newchat button {font-family: var(--mono); font-size: .7rem; letter-spacing: .12em; text-transform: uppercase; border-radius: 4px;}
+</style>
+"""
+st.markdown(CSS, unsafe_allow_html=True)
 
 
+def esc(x):
+    return html.escape(str(x))
+
+
+def md(text):
+    """Model text for st.markdown: escape $ so 'NT$32 ... US$1' is not read as a math formula."""
+    return re.sub(r"(?<!\\)\$", r"\\$", text or "")
+
+
+def ticket_date(d):
+    """2026-12-04 -> 04 DEC 2026"""
+    if isinstance(d, str):
+        d = date.fromisoformat(d)
+    return f"{d:%d} {d:%b}".upper() + f" {d:%Y}"
+
+
+def plan_date(d):
+    """Ticket-style date for a plan step; leave anything that is not ISO as it is."""
+    try:
+        return ticket_date(str(d))
+    except ValueError:
+        return esc(d)
+
+
+def demo_html(show=True):
+    """The DEMO DATA tag, shown only next to data that really is demo data."""
+    return '<span class="demo">DEMO DATA</span>' if show else ""
+
+
+def programs_are_demo():
+    """True when the Program DB serves the fictional demo file (from programs://info)."""
+    info = ss.get("data_info")
+    if info is None:
+        try:
+            info = ss.data_info = coordinator.data_info()
+        except Exception:  # servers unreachable: assume demo, never claim real
+            return True
+    return info.get("serving") != "real"
+
+
+def keep_state():
+    """Widgets that are not drawn in a run lose their state (test-log dialog,
+    checklists). Re-assign them every run to keep them alive."""
+    for k in list(ss.keys()):
+        if KEEP_KEY.match(k):
+            ss[k] = ss[k]
+
+
+def clear_tags():
+    for k in [k for k in ss.keys() if TAG_KEY.match(k)]:
+        del ss[k]
+
+
+STORE_KEYS = ["background", "gpa", "gpa_scale", "ielts", "ielts_low", "field", "countries", "budget", "intake", "notes"]
+
+
+def profile():
+    """The profile as the form shows it (also the fallback if nothing is saved)."""
+    return {k: ss[f"f_{k}"] for k in STORE_KEYS}
+
+
+def open_profile_store():
+    """Once per browser session: pick the user id (kept in the URL as ?uid=, so a
+    reload finds the same profile) and load the saved profile over MCP."""
+    if "uid" in ss:
+        return
+    uid = st.query_params.get("uid") or uuid.uuid4().hex[:10]
+    st.query_params["uid"] = uid
+    ss.uid, ss.saved_profile, ss.profile_saved, ss.profile_error = uid, None, False, None
+    try:
+        saved = coordinator.load_profile(uid)
+    except Exception as e:
+        ss.profile_error = f"Student Profile server unreachable: {e}"
+        return
+    if saved:
+        for k in STORE_KEYS:
+            if saved.get(k) is not None:
+                ss[f"f_{k}"] = saved[k]
+        ss.saved_profile, ss.profile_saved = profile(), True
+
+
+def sync_profile():
+    """Save the form through the Student Profile MCP server whenever it changed."""
+    current = profile()
+    if current == ss.saved_profile or ss.profile_error and "unreachable" in ss.profile_error:
+        return
+    try:
+        coordinator.save_profile(ss.uid, current)
+        ss.saved_profile, ss.profile_saved, ss.profile_error = current, True, None
+    except Exception as e:
+        ss.profile_saved, ss.profile_error = False, f"Could not save the profile: {e}"
+
+
+def data_page():
+    """The profile summary as a passport data page."""
+    preset = ss.get("preset", "Custom")
+    name = "APPLICANT" if preset == "Custom" else preset.upper()
+    rows = [
+        ("NAME", name),
+        ("GPA", f"{ss.f_gpa} / {ss.f_gpa_scale}"),
+        ("IELTS / LOWEST BAND", f"{ss.f_ielts} / {ss.f_ielts_low}"),
+        ("TARGET", (ss.f_field or "NOT SET").upper()),
+        ("DESTINATION", (ss.f_countries or "ANY").upper()),
+        ("BUDGET", f"NT${ss.f_budget:,} / YR"),
+    ]
+
+    def mrz(s):
+        s = re.sub(r"[^A-Z0-9<]", "<", s.upper().replace(" ", "<").replace(".", ""))
+        return (s + "<" * 36)[:36]
+
+    line1 = mrz(f"P<TWN<<{name}<<{ss.f_field or 'APPLICANT'}")
+    line2 = mrz(f"GPA{ss.f_gpa}<<IELTS{ss.f_ielts}<<{ss.f_ielts_low}<<{(ss.f_countries or 'ANY')}<<{ss.f_budget // 1000}K")
+    body = "".join(f'<div class="row"><div class="k">{k}</div><div class="v">{esc(v)}</div></div>' for k, v in rows)
+    st.html(
+        '<div class="datapage"><div class="head"><span>PASSPORT · TWN</span><span>DATA PAGE</span></div>'
+        + (f'<div class="seal">PROFILE<br>SAVED ✓</div>' if ss.get("profile_saved")
+           else '<div class="seal">PROFILE<br>IN<br>SESSION</div>')
+        + f'{body}'
+        f'<div class="mrz">{esc(line1)}<br>{esc(line2)}</div></div>'
+    )
+
+
+# ---------------------------------------------------------------- answer components
+def program_card(p, mid):
+    code = CITY_CODE.get(p["city"], p["city"][:3].upper())
+    checks = {label: (req, you, ok) for label, req, you, ok in p["checks"]}
+    sym = CURRENCY.get(p["currency"], p["currency"] + " ")
+
+    def mark(ok):
+        return '<b class="ok">✓</b>' if ok else '<b class="no">✗</b>' if ok is False else '<b class="na">—</b>'
+
+    def req(label, short):
+        r, y, ok = checks[label]
+        if ok is None:
+            return f'<div class="na"><span>{short} {esc(r)}</span></div>'
+        return f"<div><span>{short} {esc(r)} · YOU {esc(y)}</span> {mark(ok)}</div>"
+
+    cost_ok = checks["Cost / year"][2]
+    living = (f" + living {CURRENCY.get(p['living_cost_currency'], '')}{p['living_cost_amount']:,}"
+              if p.get("living_cost_amount") is not None else "")
+    reqs = (
+        req("IELTS overall", "IELTS") + req("IELTS lowest band", "BAND") + req("GPA", "GPA")
+        + f"<div><span>TUITION {sym}{p['tuition']:,}{living} · BUDGET</span> {mark(cost_ok)}</div>"
+    )
+    days = p["days_left"]
+    note = (f"Cost ≈ NT${p['cost_twd']:,.0f}/yr ({esc(p['cost_basis'])}) vs. budget NT${int(ss.f_budget):,}"
+            f" · rate {esc(', '.join(p['rates']))} ({esc(config.FX_AS_OF)}).")
+    if p["scholarship"]:
+        s = p["scholarship"]
+        note += (f"<br>If awarded: NT${p['net_twd']:,.0f}/yr with {esc(s['name'])} "
+                 f"({CURRENCY.get(s['currency'], '')}{s['amount']:,}) — not used for the tier. {demo_html()}")
+    if p.get("why"):
+        note += f"<br>{esc(p['why'])}"
+    if p.get("issues"):
+        note += ('<div class="bp-fail"><span class="redstamp">CHECK FAILED</span><ul>'
+                 + "".join(f"<li>{esc(x)}</li>" for x in p["issues"]) + "</ul></div>")
+    main_html = f"""
+<div class="bp-top"><span>STUDY ABROAD AIR · BOARDING PASS</span>{demo_html(p.get("origin") != "real")}</div>
+<div class="bp-route"><span>TPE</span><span class="dash"></span><span class="plane">✈</span><span class="dash"></span><span>{code}</span></div>
+<div class="bp-cities">TAIPEI → {esc(p['city'].upper())}, {esc(p['country'].upper())}</div>
+<div class="bp-prog">{esc(p['program'])}</div>
+<div class="bp-school">{esc(p['school'])}</div>
+<div class="bp-grid">
+  <div><label>GATE</label><b class="gate" style="background:{GATE[p['tier']]}">{esc(str(p.get('tier_given') or p['tier']).upper())}</b></div>
+  <div><label>DEPARTURE</label><b>{ticket_date(p['deadline'])}</b><small>in {days} days</small></div>
+  <div><label>BOARDING</label><b>{esc(p.get('intake', '').upper())}</b></div>
+</div>
+<div class="bp-reqs">{reqs}</div>
+<div class="bp-note">{note}</div>"""
+    with st.container(key=f"bp_{mid}_{p['id']}"):
+        main, stub = st.columns([2.3, 1])
+        with main:
+            st.html(main_html)
+        with stub:
+            st.html(
+                f'<div class="stub"><label>FLIGHT</label><b>{esc(p["id"])}</b>'
+                f'<label>GATE</label><b style="color:{GATE[p["tier"]]}">{p["tier"].upper()}</b>'
+                f'<div class="barcode"></div><div class="barcode-id">{esc(p["id"].replace("-", ""))}{p["deadline"].replace("-", "")}</div></div>'
+            )
+            st.link_button("Official page ↗", p["url"], key=f"url_{mid}_{p['id']}", width="stretch")
+            st.download_button(
+                "Add to calendar", system2.ics(p), file_name=f"{p['id']}-deadline.ics",
+                mime="text/calendar", key=f"ics_{mid}_{p['id']}", on_click="ignore", width="stretch",
+            )
+    src = f'<a href="{esc(p["url"])}" target="_blank">{esc(p["url"])}</a> · last verified {esc(p["last_verified"])}'
+    if p.get("source_n"):
+        src = f"[{p['source_n']}] " + src
+    if p["stale"]:
+        src += '<span class="redstamp">CHECK OFFICIAL PAGE</span>'
+    st.html(f'<div class="src">{src}</div>')
+
+
+def verification(r):
+    stamps = []
+    for name, v in r["verification"].items():
+        word, ink, rot = STAMP[name]
+        if v["status"] == "revised":
+            word, ink = f"REVISED ×{v['revisions']}", "#C8442F"
+        elif v["status"] == "failed":
+            word, ink = "FAILED", "#C8442F"
+        elif v["status"] == "flagged":
+            word, ink = "FLAGGED", "#C8442F"
+        stamp = (f'<div class="stamp" style="--c:{ink}; --r:{rot}"><small>{name.upper()}</small>'
+                 f'<b>{word}</b><i>{ticket_date(TODAY)[:6]}</i></div>')
+        if v["status"] == "failed":  # say why, in plain words, right next to the stamp
+            why = "".join(f"<li>{esc(x)}</li>" for x in v["issues"][:4])
+            more = f"<li>… {len(v['issues']) - 4} more in Verification details</li>" if len(v["issues"]) > 4 else ""
+            stamp = f'<div class="stamp-wrap">{stamp}<ul class="stamp-why">{why}{more}</ul></div>'
+        stamps.append(stamp)
+    st.html(f'<div class="stamps">{"".join(stamps)}</div>')
+    with st.expander("Verification details"):
+        for name, v in r["verification"].items():
+            st.markdown(f"**{name}** — {v['status']}" + (f", sent back {v['revisions']}×" if v["revisions"] else ""))
+            for n in v["issues"] or ["No problems in the final answer."]:
+                st.markdown(f"- {md(n)}")
+        if r["history"]:
+            st.markdown("**What happened**")
+            for h in r["history"]:
+                st.markdown(f"- {h}")
+        ctx = r.get("ctx") or {}
+        if ctx.get("trace"):
+            info = ctx.get("data_info", {})
+            st.markdown(f"**MCP calls** — profile from {ctx.get('profile_source')}, "
+                        f"programs from {info.get('file')} ({info.get('serving')})")
+            st.code("\n".join(f"{t['server']:16} {t['call']}  ({t['ms']} ms)" for t in ctx["trace"]), language=None)
+
+
+def render_s2(m):
+    r = m["s2"]
+    st.markdown(md(r["answer"]))
+    if not r["structured"]:
+        st.caption("The model never returned the structured answer, so this is plain text and NOT verified.")
+    elif r.get("plain_text"):
+        st.caption("General answer (no schools recommended). Any score, fee or date in it was fact-checked.")
+    failed = [a for a, v in r["verification"].items() if v["status"] == "failed"]
+    if failed and r["structured"]:
+        st.html('<div class="failnote"><span class="redstamp">NOT FULLY VERIFIED</span> '
+                f"{esc(', '.join(failed))} still failed after {r.get('attempts', 1) - 1} revision(s). "
+                "The failed points are marked below and in Verification details.</div>")
+    for p in r["programs"]:
+        program_card(p, m["id"])
+    if r["plan"]:
+        items = "".join(
+            f"<div><b>{plan_date(x.get('date'))}</b>"
+            f" · {esc(x.get('task'))}</div>"
+            for x in r["plan"]
+        )
+        st.html(f'<div class="sec-h">ITINERARY</div><div class="mini-itin">{items}</div>')
+    shown = {p.get("source_n") for p in r["programs"]}
+    rest = [s for s in r["sources"] if s["n"] not in shown]
+    if rest:
+        lines = "".join(
+            f'<div class="src">[{s["n"]}] {esc(s["title"])} · <a href="{esc(s["url"])}" target="_blank">{esc(s["url"])}</a>'
+            f' · last verified {esc(s["last_verified"])}'
+            + ('<span class="redstamp">CHECK OFFICIAL PAGE</span>' if s["stale"] else "") + "</div>"
+            for s in rest
+        )
+        st.html(f'<div class="sec-h">SOURCES {demo_html(any(s.get("origin") != "real" for s in rest))}</div>{lines}')
+    verification(r)
+    if r["checklist"]:
+        with st.container(key=f"pdc_{m['id']}"):
+            st.html('<div class="pdc-h">✈ PRE-DEPARTURE CHECKLIST</div>')
+            for j, item in enumerate(r["checklist"]):
+                st.checkbox(item, key=f"chk_{m['id']}_{j}")
+
+
+def render_message(i, m):
+    if m["role"] == "user":
+        with st.container(key=f"msg_user_{i}"), st.chat_message("user", avatar=":material/person:"):
+            st.markdown(m["display"])
+            if m.get("file"):
+                st.caption(f"Attached: {m['file']}")
+        return
+    with st.container(key=f"msg_bot_{i}"), st.chat_message("assistant", avatar=":material/flight:"):
+        st.html('<div class="who"><b>ADVISOR</b> · STUDY ABROAD AIR</div>')
+        if m.get("s1") is not None:
+            left, right = st.columns([1, 1.7], gap="medium")
+            with left, st.container(key=f"s1col_{m['id']}"):
+                st.html('<span class="lane s1">SYSTEM 1 · UNVERIFIED</span>')
+                st.markdown(md(m["s1"]))
+            with right, st.container(key=f"s2col_{m['id']}"):
+                st.html('<span class="lane s2">SYSTEM 2 · VERIFIED</span>')
+                render_s2(m)
+        else:
+            render_s2(m)
+        st.html(f'<div class="runs">RUNS {" · ".join("#" + str(r) for r in m["runs"])}</div>')
+
+
+# ---------------------------------------------------------------- pipeline glue
+def queue(text, file=None):
+    ss.pending = dict(text=text, file=file)
+
+
+def s1_window(question):
+    """System 1 exactly as before: profile only on its first message, no date,
+    and only the last 6 messages. It only sees its own earlier turns: questions
+    asked while Compare was on and its own answers, never System 2's answers
+    (those contain database facts System 1 must not know)."""
+    turns = []
+    for prev, m in zip(ss.chat, ss.chat[1:]):
+        if prev["role"] == "user" and m["role"] == "assistant" and m.get("s1") is not None:
+            turns += [{"role": "user", "content": prev["s1_content"]},
+                      {"role": "assistant", "content": m["s1"]}]
+    first = not turns
+    content = ("My profile:\n" + profile_text() + "\n\n" + question) if first else question
+    window = (turns + [{"role": "user", "content": content}])[-S1_MEMORY:]
+    if window[0]["role"] == "assistant":
+        window = window[1:]
+    return window, content
+
+
+def process_pending():
+    p, ss.pending = ss.pending, None
+    question = p["text"]
+    if p["file"]:
+        name, body = p["file"]
+        question += f"\n\n--- Attached SOP ({name}) ---\n{body}"
+    history = [{"role": m["role"], "content": m["content"]} for m in ss.chat][-(ss.memory_n - 1):]
+    if history and history[0]["role"] == "assistant":
+        history = history[1:]
+    s1_msgs, s1_content = s1_window(question) if ss.compare else (None, None)
+
+    user = dict(role="user", content=question, display=p["text"] or "(attachment)",
+                file=p["file"][0] if p["file"] else None, s1_content=s1_content, id=uuid.uuid4().hex[:8])
+    ss.chat.append(user)
+    render_message(len(ss.chat) - 1, user)
+
+    runs = []
+
+    def llm(mode, system, messages, mock):
+        e = run_and_log(mode, messages, system=system, mock=mock)
+        if e:
+            runs.append(e["run"])
+            return e["output"]
+        return None
+
+    # A plain status line instead of st.spinner: the spinner draws from a timer
+    # thread and could land inside the next answer after the rerun.
+    # Live progress (st.status draws synchronously, unlike st.spinner's timer thread);
+    # it sits in a slot that is cleared before the rerun so nothing lingers.
+    slot = st.empty()
+    status = slot.status("✈ Preparing your answer…", expanded=True)
+
+    done = []
+
+    def progress(text):  # current step in the label, finished steps listed below it
+        if done:
+            status.markdown(f"✓ {done[-1]}")
+        done.append(text)
+        status.update(label=f"✈ {text}", expanded=True)
+
+    try:  # Student Profile, Date tool and Program DB over MCP
+        ctx = coordinator.gather(ss.uid, question, profile(), progress)
+    except Exception as e:
+        slot.empty()
+        st.error(f"The MCP servers could not be reached, so System 2 cannot answer: {e}")
+        return
+    ss.data_info = ctx["data_info"]
+    result = system2.run(llm, history, question, ctx, coordinator.load_scholarships(), progress)
+    s1 = None
+    if result and s1_msgs:
+        progress("System 1 (compare)…")
+        # same prompt as the midterm baseline, plus only the reply-language rule
+        e = run_and_log("S1 compare", s1_msgs, system=SYSTEM_PROMPT + " " + system2.language_rule(question),
+                        label="System 1")
+        if e:
+            runs.append(e["run"])
+            s1 = e["output"]
+    slot.empty()
+    if result is None:
+        return  # the error is already on screen; the question stays in the chat
+    summary = system2.verification_summary(result)
+    for e in ss.log:  # keep the verification result with the runs for the export
+        if e["run"] in runs and e["system"] == "System 2":
+            e["verification"] = summary
+    ss.chat.append(dict(role="assistant", content=result["answer"], s2=result, s1=s1,
+                        runs=runs, id=uuid.uuid4().hex[:8]))
+    st.rerun()
+
+
+# ---------------------------------------------------------------- test log
 def to_markdown(log):
-    s = st.session_state
-    lines = ["# AI Verification Log v1.0 — raw entries", ""]
+    lines = ["# AI Verification Log — raw entries", ""]
     for e in log:
         r = e["run"]
         lines += [
-            f"### Entry {s.get(f'tid_{r}') or '(no test ID)'} — run {r}",
+            f"### Entry {ss.get(f'tid_{r}') or '(no test ID)'} — run {r}",
             f"- Date: {e['time']}",
-            f"- Mode / model: {e['mode']} / {e['provider']} {e['model']} (temperature {e['temperature']})",
+            f"- System / mode / model: {e.get('system', 'System 1')} / {e['mode']} / "
+            f"{e['provider']} {e['model']} (temperature {e['temperature']})",
             f"- Latency: {e['latency_s']} s",
-            "- Prompt:",
-            "",
-            "```",
-            e["input"],
-            "```",
-            "",
-            "- Raw model output:",
-            "",
-            "```",
-            e["output"],
-            "```",
-            "",
-            f"- Result: {s.get(f'res_{r}', 'Not reviewed')}",
-            f"- Failure type and severity: {s.get(f'type_{r}') or '-'} / {s.get(f'sev_{r}') or '-'}",
-            f"- Why the naive LLM failed: {s.get(f'note_{r}') or ''}",
+        ]
+        if e.get("verification"):
+            lines.append("- Verification: " + ", ".join(f"{k} {v}" for k, v in e["verification"].items()))
+        lines += [
+            "- Prompt:", "", "```", e["input"], "```", "",
+            "- Raw model output:", "", "```", e["output"], "```", "",
+            f"- Result: {ss.get(f'res_{r}', 'Not reviewed')}",
+            f"- Failure type and severity: {ss.get(f'type_{r}') or '-'} / {ss.get(f'sev_{r}') or '-'}",
+            f"- Why the LLM failed: {ss.get(f'note_{r}') or ''}",
             "",
         ]
     return "\n".join(lines)
 
 
-with tab_log:
-    log = st.session_state.log
-    st.subheader("Test log")
-    if not log:
-        st.info("No runs yet. Every model call from the other tabs is recorded here.")
-    else:
-        avg = sum(e["latency_s"] for e in log) / len(log)
-        st.caption(f"{len(log)} runs · average latency {avg:.1f} s")
-        for e in reversed(log):
-            r = e["run"]
-            label = st.session_state.get(f"tid_{r}") or "untagged"
-            with st.expander(f"Run {r} · {e['mode']} · {label} · {e['time']}"):
-                st.markdown("**Prompt**")
-                st.code(e["input"], language=None)
-                st.markdown("**Output**")
-                st.markdown(e["output"])
-                a, b, c, d = st.columns(4)
-                a.text_input("Test ID (e.g. H3)", key=f"tid_{r}")
-                b.selectbox("Result", ["Not reviewed", "Pass", "Fail"], key=f"res_{r}")
-                c.selectbox("Failure type", TYPES, key=f"type_{r}")
-                d.selectbox("Severity", ["", "High", "Medium", "Low"], key=f"sev_{r}")
-                st.text_input("Why the naive LLM failed", key=f"note_{r}")
+@st.dialog("Test log", width="large")
+def log_dialog():
+    if not ss.log:
+        st.info("No runs yet. Every model call is recorded here.")
+        return
+    for e in reversed(ss.log):
+        r = e["run"]
+        res = ss.get(f"res_{r}", "Not reviewed")
+        tid = ss.get(f"tid_{r}") or "untagged"
+        with st.expander(f"{RESULT_ICON[res]}  Run {r} · {e.get('system', 'System 1')} · {e['mode']} · {tid} · {e['time']}"):
+            a, b = st.columns(2)
+            a.text_input("Test ID (e.g. H3)", key=f"tid_{r}")
+            b.selectbox("Result", list(RESULT_ICON), key=f"res_{r}")
+            c, d = st.columns(2)
+            c.selectbox("Failure type", TYPES, key=f"type_{r}")
+            d.selectbox("Severity", SEVERITY, key=f"sev_{r}")
+            st.text_input("Why the LLM failed", key=f"note_{r}")
+            st.caption(f"{e['provider']} · {e['model']} · temp {e['temperature']} · {e['latency_s']} s")
+            if e.get("verification"):
+                st.caption("Verification: " + ", ".join(f"{k} {v}" for k, v in e["verification"].items()))
+            st.markdown("**Prompt**")
+            st.code(e["input"], language=None, wrap_lines=True)
+            st.markdown("**Output**")
+            st.code(e["output"], language=None, wrap_lines=True)
 
-        st.divider()
-        x, y, z = st.columns(3)
-        x.download_button(
-            "Download log (.md)", to_markdown(log), "verification_log_raw.md", "text/markdown"
+
+# ---------------------------------------------------------------- sidebar = passport
+init_state()
+ss.setdefault("compare", False)
+keep_state()
+open_profile_store()
+sync_profile()
+
+with st.sidebar:
+    st.html(
+        '<div class="cover"><div class="t">STUDY ABROAD<br>PASSPORT</div>'
+        '<div class="g">GROUP 11 · AI LANGUAGE MODEL SYSTEM INTEGRATION</div></div>'
+    )
+    data_page()
+    st.selectbox("Load a test profile", list(PROFILES), key="preset", on_change=load_preset)
+    with st.expander("Edit profile", icon=":material/person:"):
+        st.text_input("Background", key="f_background")
+        g1, g2 = st.columns(2)
+        g1.number_input("GPA", 0.0, 5.0, step=0.1, key="f_gpa")
+        g2.number_input("Scale", 1.0, 5.0, step=0.1, key="f_gpa_scale")
+        i1, i2 = st.columns(2)
+        i1.number_input("IELTS", 0.0, 9.0, step=0.5, key="f_ielts")
+        i2.number_input("Lowest band", 0.0, 9.0, step=0.5, key="f_ielts_low")
+        st.text_input("Target program", key="f_field")
+        st.text_input("Target countries", key="f_countries")
+        b1, b2 = st.columns(2)
+        b1.number_input("Budget / yr (TWD)", 0, 10_000_000, step=50_000, key="f_budget")
+        b2.text_input("Intake", key="f_intake")
+        st.text_area("Other notes", key="f_notes", height=68)
+
+    with st.expander("Model settings", icon=":material/tune:"):
+        st.selectbox("Provider", list(PROVIDERS), key="provider")
+        default_model, env_var = PROVIDERS[ss.provider]
+        is_mock = ss.provider.startswith("Mock")
+        # one widget per provider, so switching provider shows that provider's defaults
+        ss.model = st.text_input(
+            "Model name", value=default_model, key=f"model_{ss.provider}",
+            help="Check your provider's docs for current model names.", disabled=is_mock,
         )
-        y.download_button(
-            "Download log (.json)",
-            json.dumps(log, ensure_ascii=False, indent=2),
-            "verification_log_raw.json",
-            "application/json",
+        # The key from .env / deployment secrets stays on the server: it is never put
+        # into the widget, so a visitor cannot reveal it with the eye icon.
+        env_key = os.getenv(env_var, "") if env_var else ""
+        typed = st.text_input(
+            "API key", type="password", key=f"key_{ss.provider}", disabled=not env_var,
+            placeholder="Using the key from .env" if env_key else "Paste a key",
         )
-        if z.button("Clear log"):
-            st.session_state.log = []
+        ss.api_key = typed or env_key
+        st.slider("Temperature", 0.0, 1.0, 0.7, 0.1, key="temperature")
+        st.slider(
+            "Chat memory (System 2, last N messages)", 2, 20, 6, 2, key="memory_n",
+            help="System 1 in compare mode always uses its original 6-message window.",
+        )
+
+    with st.expander("Developer tools", icon=":material/build:"):
+        log = ss.log
+        results = [ss.get(f"res_{e['run']}", "Not reviewed") for e in log]
+        avg = sum(e["latency_s"] for e in log) / len(log) if log else 0
+        st.caption(
+            f"{len(log)} runs · {results.count('Pass')} pass · {results.count('Fail')} fail · "
+            f"avg {avg:.1f} s · DEMO_MODE = {config.DEMO_MODE!r} · programs: "
+            f"{'demo' if programs_are_demo() else 'real'} · scholarships: demo (MOCK) · "
+            f"profile id {ss.uid}" + (f" · {ss.profile_error}" if ss.get("profile_error") else "")
+        )
+        if st.button("Open test log", icon=":material/table_rows:", width="stretch"):
+            log_dialog()
+        # (a popover, because Streamlit does not allow an expander inside an expander)
+        with st.popover("MCP log", icon=":material/lan:", width="stretch"):
+            last = next((m for m in reversed(ss.chat) if m.get("s2")), None)
+            ctx = (last["s2"].get("ctx") or {}) if last else {}
+            if not ctx.get("trace"):
+                st.caption("No answer yet. The MCP calls behind the last answer will be listed here.")
+            else:
+                info = ctx.get("data_info") or {}
+                st.markdown(f"**MCP calls for the last answer** · {len(ctx['trace'])} calls, "
+                            f"{sum(t['ms'] for t in ctx['trace'])} ms")
+                st.caption(f"Profile from {ctx.get('profile_source')} · programs from {info.get('file')} "
+                           f"({info.get('serving')}) · today {ctx.get('today')} (date_tool)")
+                st.dataframe(
+                    [{"server": t["server"], "tool": t.get("tool", t["call"]),
+                      "arguments": json.dumps(t.get("args", {}), ensure_ascii=False), "ms": t["ms"]}
+                     for t in ctx["trace"]],
+                    hide_index=True, width=640,
+                )
+        st.download_button(
+            "Download log (.md)", to_markdown(log), "verification_log_raw.md", "text/markdown",
+            on_click="ignore", width="stretch", disabled=not log,
+        )
+        st.download_button(
+            "Download log (.json)", json.dumps(log, ensure_ascii=False, indent=2),
+            "verification_log_raw.json", "application/json",
+            on_click="ignore", width="stretch", disabled=not log,
+        )
+        if st.button("Clear log", width="stretch", disabled=not log, help="logs/runs.jsonl on disk is kept."):
+            ss.log = []
+            clear_tags()
             st.rerun()
+
+# ---------------------------------------------------------------- header
+with st.container(key="topbar"):
+    top_l, top_r = st.columns([2.4, 1.3], vertical_alignment="center")
+    with top_l:
+        warn = "" if is_mock or ss.api_key else '<span class="warnline">NO API KEY</span>'
+        st.html(
+            f'<div class="topline"><span class="docstamp">System 2 · Verified mode</span>'
+            f'<span class="tdate"><small>DATE</small>{ticket_date(TODAY)}</span>{demo_html(programs_are_demo())}{warn}</div>'
+        )
+    top_r.toggle("Compare with System 1", key="compare",
+                 help="Also answer with the old System 1 path (single prompt, no date, 6-message memory).")
+
+
+# ---------------------------------------------------------------- my plan = itinerary
+def plan_panel():
+    items, total, done, any_demo = {}, 0, 0, False
+    for m in ss.chat:
+        r = m.get("s2")
+        if not r:
+            continue
+        any_demo |= any(p.get("origin") != "real" for p in r["programs"])
+        for p in r["programs"]:
+            items[(p["deadline"], p["id"])] = ("deadline", f"Deadline · {p['school']}")
+        for x in r["plan"]:
+            items[(str(x.get("date")), x.get("task"))] = ("step", x.get("task"))
+        for j in range(len(r["checklist"])):
+            total += 1
+            done += bool(ss.get(f"chk_{m['id']}_{j}"))
+    stops = [f'<li class="today"><span class="d">TODAY · {ticket_date(TODAY)[:6]}</span>'
+             '<span class="n">YOUR JOURNEY STARTS HERE</span></li>']
+    for (d, _), (kind, label) in sorted(items.items())[:12]:
+        try:
+            days = (date.fromisoformat(d) - TODAY).days
+        except ValueError:
+            continue
+        if days < 0:
+            continue
+        when = "TODAY" if days == 0 else f"IN {days} DAYS"
+        stops.append(f'<li class="{kind}"><span class="d">{ticket_date(d)}</span>'
+                     f'<span class="t">{esc(label)}</span><span class="n">{when}</span></li>')
+    empty = "" if len(stops) > 1 else '<div class="empty-itin">Ask for recommendations or a plan and your stops will appear here.</div>'
+    pct = 100 * done / total if total else 0
+    progress = (f'<div class="boarding">BOARDING PROGRESS {done}/{total}<div class="bar">'
+                f'<span style="width:{pct:.0f}%"></span></div></div>') if total else ""
+    st.html(
+        f'<div class="itin-h">My plan</div><div class="itin-sub">ITINERARY · TPE → ABROAD {demo_html(any_demo)}</div>'
+        f'<ol class="tl">{"".join(stops)}</ol>{empty}{progress}'
+    )
+
+
+# ---------------------------------------------------------------- chat
+FLIGHT_PATH = (
+    '<div class="flightpath" aria-hidden="true">'
+    '<span class="dot"></span><span class="tpe">TPE</span><span class="jet">✈</span></div>'
+)
+
+
+def message_box():
+    return st.chat_input("Message the advisor… (attach an SOP with the paperclip)",
+                         accept_file=True, file_type=["txt", "md"], key="message")
+
+
+def chat_area():
+    """Returns what was sent from the inline message box (empty state only)."""
+    sent = None
+    slot = st.empty()  # holds the empty state; cleared explicitly so no ticket lingers
+    if ss.chat or ss.pending:
+        slot.empty()
+    else:
+        with slot.container():
+            st.html('<div class="hero"><h1>Where would you like to study next?</h1>'
+                    f"<p>Your journey starts today.</p>{FLIGHT_PATH}</div>")
+            for row in (0, 2):  # two rows, so the cards in a row line up
+                cols = st.columns(2, gap="medium")
+                for j in (row, row + 1):
+                    with cols[j - row], st.container(key=f"route_{j}"):
+                        st.html(
+                            f'<div class="route-top"><span>ROUTE <b>{j + 1:02d}</b></span><span>TPE → ?</span></div>'
+                            '<div class="route-stub"><div class="route-code"></div><span class="route-board">BOARD →</span></div>'
+                        )
+                        if st.button(SUGGESTIONS[j], key=f"sugg_{j}", width="stretch"):
+                            queue(SUGGESTIONS[j])
+                            st.rerun()
+            # with no messages yet the box sits right under the cards, not at the bottom of the window
+            sent = message_box()
+    for i, m in enumerate(ss.chat):
+        render_message(i, m)
+    if ss.pending:
+        process_pending()
+    if ss.chat:
+        with st.container(key="newchat"):
+            if st.button("New chat", icon=":material/add_comment:"):
+                ss.chat = []
+                st.rerun()
+    return sent
+
+
+empty_state = not ss.chat and not ss.pending
+if ss.compare:  # full width for the two answers side by side
+    sent = chat_area()
+else:
+    main, side = st.columns([2.7, 1], gap="large")
+    with main:
+        sent = chat_area()
+    with side, st.container(key="itinerary"):
+        plan_panel()
+if not empty_state:
+    sent = message_box()  # pinned to the bottom once the conversation has started
+if sent:
+    text = sent if isinstance(sent, str) else (sent.text or "")
+    files = [] if isinstance(sent, str) else list(sent.files or [])
+    file = (files[0].name, files[0].read().decode("utf-8", errors="ignore")) if files else None
+    if text.strip() or file:
+        queue(text.strip(), file)
+        st.rerun()
