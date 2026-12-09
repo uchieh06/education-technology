@@ -1,0 +1,71 @@
+"""Student Profile — MCP server (FastMCP, stdio).
+
+Tools
+  get_profile(user_id)            the saved profile, {} if there is none
+  update_profile(user_id, fields) merge fields into the profile and save it
+
+Profiles are stored in data/profiles.json (git-ignored), so they survive
+page reloads and restarts.
+
+Run on its own:  python mcp_servers/student_profile.py
+"""
+
+import json
+import os
+import sys
+from datetime import datetime
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # project root, for config
+
+from mcp.server.fastmcp import FastMCP  # noqa: E402
+
+import config  # noqa: E402
+
+mcp = FastMCP("student_profile", log_level="WARNING")
+
+FIELDS = {  # allowed keys and their types
+    "name": str, "background": str, "gpa": float, "gpa_scale": float, "ielts": float,
+    "ielts_low": float, "field": str, "countries": str, "budget": int, "intake": str, "notes": str,
+}
+
+
+def _read_all():
+    try:
+        return json.loads(config.PROFILE_FILE.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def _write_all(data):
+    config.PROFILE_FILE.parent.mkdir(exist_ok=True)
+    tmp = config.PROFILE_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp, config.PROFILE_FILE)  # atomic, so a crash never leaves half a file
+
+
+@mcp.tool()
+def get_profile(user_id: str) -> dict:
+    """The saved profile for this user, or {} if none was saved yet."""
+    return _read_all().get(user_id, {})
+
+
+@mcp.tool()
+def update_profile(user_id: str, fields: dict) -> dict:
+    """Merge the given fields into the user's profile and save it. Unknown keys
+    are rejected. Returns the saved profile."""
+    bad = sorted(set(fields) - set(FIELDS))
+    if bad:
+        raise ValueError(f"Unknown profile fields: {bad}. Allowed: {sorted(FIELDS)}")
+    clean = {}
+    for k, v in fields.items():
+        clean[k] = FIELDS[k](v) if v is not None else None
+    data = _read_all()
+    profile = {**data.get(user_id, {}), **clean, "updated_at": datetime.now().isoformat(timespec="seconds")}
+    data[user_id] = profile
+    _write_all(data)
+    return profile
+
+
+if __name__ == "__main__":
+    mcp.run()  # stdio transport
