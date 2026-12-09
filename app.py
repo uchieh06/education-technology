@@ -275,8 +275,18 @@ CSS = """
 [data-testid="stMainBlockContainer"] {padding-top: 2.6rem; padding-bottom: 7rem; max-width: 1400px;}
 h1, h2, h3 {font-family: var(--serif) !important; font-weight: 400 !important; letter-spacing: 0 !important;}
 [data-testid="stBottom"] > div, [data-testid="stBottomBlockContainer"] {background: transparent;}
-[data-testid="stChatInput"] {border-radius: 6px !important; background: #fff; box-shadow: var(--lift); border: 1px solid var(--rule) !important;}
-[data-testid="stChatInput"] textarea {font-family: 'Inter', 'Noto Sans TC', sans-serif;}
+[data-testid="stChatInput"] {
+  position: relative; overflow: visible; margin-top: 22px; padding-left: 8px; border-radius: 6px !important;
+  border: 1px solid var(--rule) !important; box-shadow: var(--lift);
+  background: var(--airmail) left top / 6px 100% no-repeat, var(--paper) !important;
+}
+[data-testid="stChatInput"]::before {content: "MESSAGE TO ADVISOR"; position: absolute; left: 1px; top: -21px;
+  font-family: var(--mono); font-size: .6rem; letter-spacing: .2em; color: var(--muted);}
+[data-testid="stChatInput"] > div, [data-testid="stChatInput"] textarea {background: transparent !important;}
+[data-testid="stChatInput"] textarea {font-family: 'Inter', 'Noto Sans TC', sans-serif; color: var(--ink);}
+[data-testid="stChatInputSubmitButton"] {background: var(--blue) !important; color: #fff !important; border-radius: 4px !important;}
+[data-testid="stChatInputSubmitButton"] svg {color: #fff !important; fill: #fff;}
+[data-testid="stChatInputFileUploadButton"], [data-testid="stChatInputFileUploadButton"] svg {color: var(--ink) !important;}
 
 /* ---------- sidebar = passport cover */
 [data-testid="stSidebar"] {
@@ -286,7 +296,8 @@ h1, h2, h3 {font-family: var(--serif) !important; font-weight: 400 !important; l
   border-right: 1px solid #0B1428;
 }
 .cover {text-align:center; padding: 4px 0 16px; margin-bottom: 14px; border-bottom: 1px solid rgba(212,168,75,.5);}
-.cover svg {width: 34px; height: 34px; display:block; margin: 0 auto 8px;}
+.cover::before {content: ""; display: block; width: 34px; height: 34px; margin: 0 auto 8px; background: no-repeat center / contain
+  url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23D4A84B' stroke-width='1.3'><circle cx='12' cy='12' r='10'/><ellipse cx='12' cy='12' rx='4.2' ry='10'/><path d='M2 12h20M4 6.5h16M4 17.5h16'/></svg>");}
 .cover .t {font-family: var(--mono); color: var(--gold); font-weight: 600; letter-spacing: .24em; font-size: .86rem; line-height: 1.5;}
 .cover .g {font-family: var(--mono); color: #B9B2A2; font-size: .64rem; letter-spacing: .12em; margin-top: 6px;}
 .datapage {
@@ -306,9 +317,31 @@ h1, h2, h3 {font-family: var(--serif) !important; font-weight: 400 !important; l
   font-family: var(--mono); font-size: .5rem; font-weight: 600; letter-spacing: .12em; line-height: 1.3;
   transform: rotate(-12deg); opacity: .92;
 }
-[data-testid="stSidebar"] [data-testid="stExpander"] details {border: 1px solid rgba(212,168,75,.35); border-radius: 6px; background: rgba(255,255,255,.025);}
-[data-testid="stSidebar"] [data-testid="stExpander"] summary p {font-family: var(--mono); text-transform: uppercase; letter-spacing: .14em; font-size: .72rem; color: var(--gold);}
-[data-testid="stSidebar"] [data-testid="stExpander"] summary [data-testid="stIconMaterial"] {color: var(--gold);}
+[data-testid="stSidebar"] [data-testid="stExpander"] details {border: 1px solid rgba(212,168,75,.55); border-radius: 6px; background: rgba(255,255,255,.04);}
+[data-testid="stSidebar"] [data-testid="stExpander"] summary {background: transparent; border-radius: 6px; transition: background .12s ease;}
+[data-testid="stSidebar"] [data-testid="stExpander"] summary:hover {background: rgba(212,168,75,.12);}
+[data-testid="stSidebar"] [data-testid="stExpander"] summary p {font-family: var(--mono); text-transform: uppercase; letter-spacing: .14em; font-size: .72rem; color: var(--gold) !important;}
+[data-testid="stSidebar"] [data-testid="stExpander"] summary,
+[data-testid="stSidebar"] [data-testid="stExpander"] summary *,
+[data-testid="stSidebar"] [data-testid="stExpanderIcon"] {color: var(--gold) !important; opacity: 1 !important;}
+[data-testid="stSidebar"] [data-testid="stExpander"] summary svg {fill: var(--gold);}
+[data-testid="stSidebarCollapseButton"], [data-testid="stSidebarCollapseButton"] * {color: var(--gold) !important;}
+[data-testid="stExpandSidebarButton"], [data-testid="stExpandSidebarButton"] * {color: var(--navy) !important;}
+/* passport-paper form fields on the navy cover */
+[data-testid="stSidebar"] [data-testid="stSelectbox"] [role="group"] {background: var(--paper) !important; border: 1px solid var(--gold) !important;}
+[data-testid="stSidebar"] [data-testid="stTextInputRootElement"], [data-testid="stSidebar"] [data-testid="stNumberInputContainer"],
+[data-testid="stSidebar"] [data-testid="stTextAreaRootElement"] {background: var(--paper) !important; border: 1px solid rgba(212,168,75,.55) !important;}
+[data-testid="stSidebar"] [data-testid="stSelectbox"] [role="group"] *, [data-testid="stSidebar"] input, [data-testid="stSidebar"] textarea {
+  color: var(--ink) !important; -webkit-text-fill-color: var(--ink); background: transparent !important;}
+[data-testid="stSidebar"] input::placeholder, [data-testid="stSidebar"] textarea::placeholder {color: #5E5E66 !important; -webkit-text-fill-color: #5E5E66; opacity: 1;}
+[data-testid="stSidebar"] input:disabled {color: #55555C !important; -webkit-text-fill-color: #55555C;}
+[data-testid="stSidebar"] [data-testid="stNumberInputStepUp"], [data-testid="stSidebar"] [data-testid="stNumberInputStepDown"],
+[data-testid="stSidebar"] [data-testid="stTextInputRootElement"] button {background: #EAE3D5 !important; color: var(--ink) !important;}
+[data-testid="stSidebar"] [data-testid="stTooltipIcon"], [data-testid="stSidebar"] [data-testid="stTooltipIcon"] * {color: #CFC7B4 !important; stroke: #CFC7B4 !important; opacity: 1 !important;}
+[data-testid="stSidebar"] [data-testid="stSliderTickBar"], [data-testid="stSidebar"] [data-testid="stSliderTickBar"] * {color: #CFC7B4 !important;}
+[data-testid="stSidebar"] [data-testid="stBaseButton-secondary"] {background: rgba(255,255,255,.04); border: 1px solid rgba(212,168,75,.55); color: #F4EFE6;}
+[data-testid="stSidebar"] [data-testid="stBaseButton-secondary"]:hover {background: rgba(212,168,75,.12); border-color: var(--gold); color: var(--gold);}
+[data-testid="stSidebar"] [data-testid="stBaseButton-secondary"] p, [data-testid="stSidebar"] [data-testid="stBaseButton-secondary"] [data-testid="stIconMaterial"] {color: inherit !important;}
 [data-testid="stSidebar"] label p, [data-testid="stSidebar"] [data-testid="stWidgetLabel"] p {font-family: var(--mono); font-size: .68rem; letter-spacing: .1em; text-transform: uppercase; color: #CFC7B4;}
 [data-testid="stSidebar"] [data-testid="stCaptionContainer"] p {color: #B9B2A2;}
 [data-testid="stSidebar"] button {font-family: var(--mono); font-size: .74rem; letter-spacing: .06em;}
@@ -330,22 +363,43 @@ h1, h2, h3 {font-family: var(--serif) !important; font-weight: 400 !important; l
 
 /* ---------- empty state: destination tickets */
 .hero h1 {font-size: 3.4rem; line-height: 1.02; margin: 18px 0 6px; padding: 0; color: var(--ink);}
-.hero p {font-family: var(--mono); font-size: .8rem; letter-spacing: .2em; text-transform: uppercase; color: var(--red); margin: 0 0 18px;}
+.hero p {font-family: var(--mono); font-size: .8rem; letter-spacing: .2em; text-transform: uppercase; color: var(--red); margin: 0;}
+/* faint flight path in its own band under the subtitle, so it never crosses text */
+.hero {position: relative; padding-bottom: 58px;}
+.flightpath {position: absolute; left: 0; right: 0; bottom: 8px; height: 46px; pointer-events: none;}
+.flightpath::before {content: ""; position: absolute; inset: 0; background: no-repeat center / 100% 100%
+  url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1000 46' preserveAspectRatio='none'><path d='M 8 42 C 320 48, 640 36, 990 4' fill='none' stroke='%232F5DA8' stroke-opacity='0.12' stroke-width='2' stroke-dasharray='7 8' vector-effect='non-scaling-stroke'/></svg>");}
+.flightpath .dot {position: absolute; left: 0; bottom: 0; width: 8px; height: 8px; border-radius: 50%; background: var(--blue); opacity: .3;}
+.flightpath .tpe {position: absolute; left: -1px; bottom: 13px; font-family: var(--mono); font-size: .6rem; letter-spacing: .18em; color: var(--blue); opacity: .3;}
+.flightpath .jet {position: absolute; right: -4px; top: -12px; font-size: 1rem; color: var(--blue); opacity: .22; transform: rotate(-24deg);}
+
+/* ---------- empty state: destination tickets (the whole card is the button) */
 [class*="st-key-route_"] {
-  position: relative; background: #fff; border-radius: 6px; box-shadow: var(--lift);
-  padding: 12px 14px 8px 22px; overflow: hidden; transition: transform .12s ease, box-shadow .12s ease;
+  position: relative; background: #fff; border-radius: 6px; box-shadow: var(--lift); cursor: pointer;
+  min-height: 150px; padding: 12px 90px 10px 22px; overflow: hidden; gap: 4px;
+  transition: transform .12s ease, box-shadow .12s ease;
 }
 [class*="st-key-route_"]::before {content:""; position:absolute; left:0; top:0; bottom:0; width:6px; background: var(--airmail);}
-[class*="st-key-route_"]::after {content:""; position:absolute; right:64px; top:0; bottom:0; border-left: 2px dashed var(--rule);}
-[class*="st-key-route_"]:hover {transform: translateY(-2px); box-shadow: 0 2px 2px rgba(30,30,36,.06), 0 14px 26px -14px rgba(30,30,36,.45);}
-.route-top {display:flex; justify-content:space-between; font-family: var(--mono); font-size: .64rem; letter-spacing: .16em; color: var(--muted); padding-right: 70px;}
-.route-top b {color: var(--red); font-weight: 600;}
+[class*="st-key-route_"]::after {content:""; position:absolute; right:76px; top:0; bottom:0; border-left: 2px dashed var(--rule);}
+[class*="st-key-route_"]:hover {transform: translateY(-2px); box-shadow: 0 2px 2px rgba(30,30,36,.06), 0 16px 28px -14px rgba(30,30,36,.5);}
+[class*="st-key-route_"] [data-testid="stElementContainer"], [class*="st-key-route_"] [data-testid="stLayoutWrapper"],
+[class*="st-key-route_"] .stButton, [class*="st-key-route_"] button {position: static !important;}
 [class*="st-key-route_"] button {
   background: transparent !important; border: 0 !important; box-shadow: none !important;
-  padding: 2px 70px 4px 0 !important; min-height: 0; justify-content: flex-start;
+  padding: 2px 0 4px !important; min-height: 0; justify-content: flex-start;
 }
-[class*="st-key-route_"] button p {font-family: var(--serif); font-size: 1.35rem; line-height: 1.2; color: var(--ink); text-align: left;}
+[class*="st-key-route_"] button::after {content:""; position:absolute; inset:0; z-index: 3;}
+[class*="st-key-route_"] button p {font-family: var(--serif); font-size: 1.32rem; line-height: 1.2; color: var(--ink); text-align: left;}
 [class*="st-key-route_"] button > div, [class*="st-key-route_"] button [data-testid="stMarkdownContainer"] {justify-content: flex-start; text-align: left; width: 100%;}
+.route-top {display:flex; justify-content:space-between; font-family: var(--mono); font-size: .64rem; letter-spacing: .16em; color: var(--muted);}
+.route-top b {color: var(--red); font-weight: 600;}
+.route-stub {position: absolute; right: 0; top: 0; bottom: 0; width: 76px; background: #FBF7EE; pointer-events: none;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 9px;}
+.route-code {width: 42px; height: 60%;
+  background: repeating-linear-gradient(90deg, var(--ink) 0 2px, transparent 2px 4px, var(--ink) 4px 5px, transparent 5px 7px,
+    var(--ink) 7px 10px, transparent 10px 11px, var(--ink) 11px 12px, transparent 12px 15px);}
+.route-board {font-family: var(--mono); font-size: .58rem; font-weight: 600; letter-spacing: .16em; color: var(--red); opacity: .6; transition: opacity .12s ease; white-space: nowrap;}
+[class*="st-key-route_"]:hover .route-board {opacity: 1;}
 
 /* ---------- chat */
 [data-testid="stChatMessage"] {background: transparent;}
@@ -814,14 +868,9 @@ init_state()
 ss.setdefault("compare", False)
 keep_state()
 
-GLOBE = (
-    '<svg viewBox="0 0 24 24" fill="none" stroke="#D4A84B" stroke-width="1.3">'
-    '<circle cx="12" cy="12" r="10"/><ellipse cx="12" cy="12" rx="4.2" ry="10"/>'
-    '<path d="M2 12h20M4 6.5h16M4 17.5h16"/></svg>'
-)
 with st.sidebar:
     st.html(
-        f'<div class="cover">{GLOBE}<div class="t">STUDY ABROAD<br>PASSPORT</div>'
+        '<div class="cover"><div class="t">STUDY ABROAD<br>PASSPORT</div>'
         '<div class="g">GROUP 11 · AI LANGUAGE MODEL SYSTEM INTEGRATION</div></div>'
     )
     data_page()
@@ -890,7 +939,7 @@ with st.sidebar:
 
 # ---------------------------------------------------------------- header
 with st.container(key="topbar"):
-    top_l, top_r = st.columns([3, 1], vertical_alignment="center")
+    top_l, top_r = st.columns([2.4, 1.3], vertical_alignment="center")
     with top_l:
         warn = "" if is_mock or ss.api_key else '<span class="warnline">NO API KEY</span>'
         st.html(
@@ -938,21 +987,40 @@ def plan_panel():
 
 
 # ---------------------------------------------------------------- chat
+FLIGHT_PATH = (
+    '<div class="flightpath" aria-hidden="true">'
+    '<span class="dot"></span><span class="tpe">TPE</span><span class="jet">✈</span></div>'
+)
+
+
+def message_box():
+    return st.chat_input("Message the advisor… (attach an SOP with the paperclip)",
+                         accept_file=True, file_type=["txt", "md"], key="message")
+
+
 def chat_area():
+    """Returns what was sent from the inline message box (empty state only)."""
+    sent = None
     slot = st.empty()  # holds the empty state; cleared explicitly so no ticket lingers
     if ss.chat or ss.pending:
         slot.empty()
     else:
         with slot.container():
             st.html('<div class="hero"><h1>Where would you like to study next?</h1>'
-                    "<p>Your journey starts today.</p></div>")
-            cols = st.columns(2, gap="medium")
-            for j, text in enumerate(SUGGESTIONS):
-                with cols[j % 2], st.container(key=f"route_{j}"):
-                    st.html(f'<div class="route-top"><span>ROUTE <b>{j + 1:02d}</b></span><span>TPE → ?</span></div>')
-                    if st.button(text, key=f"sugg_{j}", width="stretch"):
-                        queue(text)
-                        st.rerun()
+                    f"<p>Your journey starts today.</p>{FLIGHT_PATH}</div>")
+            for row in (0, 2):  # two rows, so the cards in a row line up
+                cols = st.columns(2, gap="medium")
+                for j in (row, row + 1):
+                    with cols[j - row], st.container(key=f"route_{j}"):
+                        st.html(
+                            f'<div class="route-top"><span>ROUTE <b>{j + 1:02d}</b></span><span>TPE → ?</span></div>'
+                            '<div class="route-stub"><div class="route-code"></div><span class="route-board">BOARD →</span></div>'
+                        )
+                        if st.button(SUGGESTIONS[j], key=f"sugg_{j}", width="stretch"):
+                            queue(SUGGESTIONS[j])
+                            st.rerun()
+            # with no messages yet the box sits right under the cards, not at the bottom of the window
+            sent = message_box()
     for i, m in enumerate(ss.chat):
         render_message(i, m)
     if ss.pending:
@@ -962,19 +1030,20 @@ def chat_area():
             if st.button("New chat", icon=":material/add_comment:"):
                 ss.chat = []
                 st.rerun()
+    return sent
 
 
+empty_state = not ss.chat and not ss.pending
 if ss.compare:  # full width for the two answers side by side
-    chat_area()
+    sent = chat_area()
 else:
     main, side = st.columns([2.7, 1], gap="large")
     with main:
-        chat_area()
+        sent = chat_area()
     with side, st.container(key="itinerary"):
         plan_panel()
-
-sent = st.chat_input("Message the advisor… (attach an SOP with the paperclip)",
-                     accept_file=True, file_type=["txt", "md"])
+if not empty_state:
+    sent = message_box()  # pinned to the bottom once the conversation has started
 if sent:
     text = sent if isinstance(sent, str) else (sent.text or "")
     files = [] if isinstance(sent, str) else list(sent.files or [])
