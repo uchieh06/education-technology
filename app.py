@@ -850,10 +850,14 @@ with st.sidebar:
             "Model name", value=default_model, key=f"model_{ss.provider}",
             help="Check your provider's docs for current model names.", disabled=is_mock,
         )
-        ss.api_key = st.text_input(
-            "API key", value=os.getenv(env_var, "") if env_var else "", type="password",
-            key=f"key_{ss.provider}", disabled=not env_var,
+        # The key from .env / deployment secrets stays on the server: it is never put
+        # into the widget, so a visitor cannot reveal it with the eye icon.
+        env_key = os.getenv(env_var, "") if env_var else ""
+        typed = st.text_input(
+            "API key", type="password", key=f"key_{ss.provider}", disabled=not env_var,
+            placeholder="Using the key from .env" if env_key else "Paste a key",
         )
+        ss.api_key = typed or env_key
         st.slider("Temperature", 0.0, 1.0, 0.7, 0.1, key="temperature")
         st.slider(
             "Chat memory (System 2, last N messages)", 2, 20, 6, 2, key="memory_n",
