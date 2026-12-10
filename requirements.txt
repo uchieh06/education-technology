@@ -1,7 +1,8 @@
-streamlit>=1.48
-python-dotenv
-mcp>=1.10,<2   # official MCP SDK; FastMCP lives in 1.x (2.x renamed it)
-# install only the one you use:
+# Versions below are the ones the tests and check_mcp.py were run with (Python 3.11, 2026-12-11).
+streamlit==1.68.0
+python-dotenv==1.2.4
+mcp==1.30.0   # official MCP SDK; FastMCP lives in 1.x (2.x renamed it)
+# install only the one you use (not pinned: no installed copy was tested here):
 openai
 anthropic
 google-genai
