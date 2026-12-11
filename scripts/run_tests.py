@@ -133,7 +133,8 @@ def slim(result):
     ctx = result.get("ctx") or {}
     out = {k: v for k, v in result.items() if k != "ctx"}
     out["programs"] = [{k: p.get(k) for k in ("id", "school", "program", "tier_given", "ielts_overall", "ielts_min_band",
-                                              "tuition_amount", "tuition_currency", "deadline", "origin", "issues")}
+                                              "tuition_amount", "tuition_currency", "deadline", "origin", "issues",
+                                              "safety_blockers", "official_url", "last_verified")}
                        for p in result["programs"]]
     out["mcp"] = dict(today=ctx.get("today"), profile_source=ctx.get("profile_source"),
                       data=ctx.get("data_info"), candidates=[p["id"] for p in ctx.get("candidates", [])],
