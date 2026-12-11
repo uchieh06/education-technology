@@ -49,8 +49,12 @@ def days_until(iso, today):
     return (date.fromisoformat(iso) - today).days
 
 
+NOT_STATED = "Not stated: check official page"
+
+
 def is_stale(iso, today):
-    return days_until(iso, today) < -config.STALE_DAYS
+    """Older than 30 days, or never verified (no date) — both mean: check the official page."""
+    return not iso or days_until(iso, today) < -config.STALE_DAYS
 
 
 def to_twd(amount, currency):
@@ -116,10 +120,12 @@ def assess(program, profile, scholarships, today):
     """Requirement vs. student for one program. Each check is True (met), False
     (not met) or None (not checked: no official data in the record)."""
     checks = [
-        ("IELTS overall", f"{program['ielts_overall']}", f"{profile.get('ielts')}",
-         (profile.get("ielts") or 0) >= program["ielts_overall"]),
-        ("IELTS lowest band", f"{program['ielts_min_band']}", f"{profile.get('ielts_low')}",
-         (profile.get("ielts_low") or 0) >= program["ielts_min_band"]),
+        ("IELTS overall", NOT_STATED if program.get("ielts_overall") is None else f"{program['ielts_overall']}",
+         f"{profile.get('ielts')}",
+         None if program.get("ielts_overall") is None else (profile.get("ielts") or 0) >= program["ielts_overall"]),
+        ("IELTS lowest band", NOT_STATED if program.get("ielts_min_band") is None else f"{program['ielts_min_band']}",
+         f"{profile.get('ielts_low')}",
+         None if program.get("ielts_min_band") is None else (profile.get("ielts_low") or 0) >= program["ielts_min_band"]),
     ]
     you_gpa = f"{profile.get('gpa')}/{profile.get('gpa_scale')}"
     if program.get("gpa_min") is not None and program.get("gpa_scale"):
@@ -144,13 +150,30 @@ def assess(program, profile, scholarships, today):
     schol, schol_twd = best_scholarship(program, profile, scholarships)
     days = program.get("days_left")
     if days is None:
-        days = days_until(program["deadline"], today)
+        days = days_until(program["deadline"], today) if program.get("deadline") else None
     return dict(
         checks=checks, cost_basis=basis, rates=rates,
         tuition_twd=tuition_twd, living_twd=living_twd, cost_twd=cost,
         scholarship=schol, net_twd=cost - schol_twd,
         days_left=days, stale=is_stale(program["last_verified"], today),
+        safety_blockers=safety_blockers(program, checks),
     )
+
+
+def safety_blockers(program, checks):
+    """Why Safety can't be confirmed: an admission requirement (IELTS overall, lowest band)
+    or the cost is not stated in the DB. GPA only counts when the program states one, so a
+    missing GPA does not block. Returns plain-word reasons; empty = Safety is possible."""
+    out = []
+    ok = {label: v for label, _, _, v in checks}
+    missing = [w for label, w in (("IELTS overall", "IELTS"), ("IELTS lowest band", "IELTS lowest band"))
+               if ok.get(label) is None]
+    if missing:
+        out.append("Can't confirm Safety: IELTS requirement not stated" if missing[0] == "IELTS"
+                   else "Can't confirm Safety: IELTS lowest-band requirement not stated")
+    if ok.get("Cost / year") is None:
+        out.append("Can't confirm it fits the budget: tuition not stated")
+    return out
 
 
 # ---------------------------------------------------------------- prompt
@@ -177,9 +200,11 @@ def build_context(candidates, scholarships):
         gpa = f"GPA {p['gpa_min']}/{p['gpa_scale']}" if p.get("gpa_min") is not None else "GPA: no official data"
         lines.append(
             f"[{len(sources)}] id={p['id']} | {p['school']} | {p['program']} | {city_name(p)}, {p['country']} | "
-            f"IELTS {p['ielts_overall']} (no band below {p['ielts_min_band']}) | {gpa} | "
+            + (f"IELTS {p['ielts_overall']}" if p.get("ielts_overall") is not None else "IELTS: not stated")
+            + (f" (no band below {p['ielts_min_band']})" if p.get("ielts_min_band") is not None else " (lowest band: not stated)")
+            + f" | {gpa} | "
             f"tuition {p['tuition_currency']} {p['tuition_amount']:,}/yr, {living} | "
-            f"deadline {p['deadline']} | intake {p['intake']}"
+            f"deadline {p['deadline'] or 'not stated'} | intake {p['intake']}"
         )
     lines.append("SCHOLARSHIPS (demo data, not guaranteed):")
     for s in schols:
@@ -203,10 +228,13 @@ Rules:
   say it is not in our database and cannot be confirmed, give no numbers for it, and point to programs
   that ARE in CONTEXT.
 - In "programs", copy ielts_overall, ielts_min_band, tuition_amount, tuition_currency and deadline exactly
-  from CONTEXT. Every number in "answer" must come from CONTEXT, the profile, or a plain conversion with
+  from CONTEXT; use null where CONTEXT says "not stated", and tell the student to check the official page. Every number in "answer" must come from CONTEXT, the profile, or a plain conversion with
   the exchange rates given. Cite every fact with its source number, e.g. [2].
-- Tiers: Safety = the student meets IELTS overall AND lowest band AND GPA (when known), and tuition plus
-  living cost (when known) is within budget WITHOUT counting scholarships. A cost after a scholarship may
+- Tiers: Safety = the IELTS overall AND lowest-band requirements are STATED in CONTEXT and the student
+  meets them, the student meets the GPA requirement when one is stated, and tuition plus living cost (when
+  known) is within budget WITHOUT counting scholarships. If an IELTS requirement or the tuition is "not
+  stated", the highest allowed tier is Target; say why ("IELTS requirement not stated") and never say such
+  a program fits the budget unless its cost is stated. A cost after a scholarship may
   only be mentioned as "if awarded" and never decides a tier. Target = at most one gap.
   Dream = bigger gaps. If no program can honestly be Safety, say so and suggest retaking IELTS or a
   later intake.
@@ -336,8 +364,9 @@ def allowed_numbers(candidates, profile, scholarships, plan, today):
     exact.setdefault("TWD", set()).add(budget)
     add = lambda cur, v: exact.setdefault(cur, set()).add(float(v))  # noqa: E731
     for p in candidates:
-        scores |= {float(p["ielts_overall"]), float(p["ielts_min_band"])}
-        dates.add(p["deadline"])
+        scores |= {float(p[k]) for k in ("ielts_overall", "ielts_min_band") if p.get(k) is not None}
+        if p.get("deadline"):
+            dates.add(p["deadline"])
         cur = p["tuition_currency"]
         native = [p["tuition_amount"]]
         if p.get("living_cost_amount") is not None:
@@ -388,6 +417,11 @@ def fact_check(draft, by_id, candidates, profile, scholarships, n_sources, today
             problems.append(f"Program '{p.get('id')}' in the answer is not in the database.")
             continue
         for key, label in FIELD_LABEL.items():
+            if rec.get(key) is None:  # not stated in the DB: the answer must not supply a value
+                if p.get(key) not in (None, "", "not stated", NOT_STATED):
+                    problems.append(f"{rec['school']}: {label} in answer {p[key]}, but the DB has no stated value "
+                                    "(official page does not state it).")
+                continue
             if key not in p:
                 problems.append(f"{rec['school']}: {label} is missing from the answer.")
                 continue
@@ -434,14 +468,17 @@ def feasibility(draft, by_id, profile, scholarships, today):
             continue
         own = []
         a = assess(prog, profile, scholarships, today)
-        deadlines[prog["id"]] = date.fromisoformat(prog["deadline"])
+        if prog.get("deadline"):
+            deadlines[prog["id"]] = date.fromisoformat(prog["deadline"])
         unmet = [f"{label} {req} vs. {'' if label.startswith('Cost') else 'you '}{you}"
                  for label, req, you, ok in a["checks"] if ok is False]
         if p.get("tier") not in TIERS:
             own.append(f"tier '{p.get('tier')}' is not Dream/Target/Safety")
         elif p["tier"] == "Safety" and unmet:
             own.append(f"labeled Safety but does not meet: {'; '.join(unmet)}")
-        if a["days_left"] <= 0:
+        elif p["tier"] == "Safety" and a["safety_blockers"]:
+            own.append("labeled Safety — " + "; ".join(a["safety_blockers"]) + " (highest allowed tier: Target)")
+        if a["days_left"] is not None and a["days_left"] <= 0:
             own.append(f"the deadline {prog['deadline']} is not after today")
         if own:
             per_program[prog["id"]] = own
@@ -606,8 +643,14 @@ def run(llm, history, question, ctx, scholarships, progress=None):
 
     checklist = list(draft["checklist"])
     for p in picked:
-        checklist.append(f"Confirm the IELTS requirement ({p['ielts_overall']}) on the official page of {p['school']}")
-        checklist.append(f"Confirm the {p['deadline']} deadline for {p['program']} at {p['school']}")
+        if p.get("ielts_overall") is not None:
+            checklist.append(f"Confirm the IELTS requirement ({p['ielts_overall']}) on the official page of {p['school']}")
+        else:
+            checklist.append(f"Find the IELTS requirement on the official page of {p['school']} (not stated in our data)")
+        if p.get("deadline"):
+            checklist.append(f"Confirm the {p['deadline']} deadline for {p['program']} at {p['school']}")
+        else:
+            checklist.append(f"Find the application deadline for {p['program']} at {p['school']} (not published yet)")
     checklist = list(dict.fromkeys(checklist))[:8]
 
     return dict(
@@ -636,6 +679,8 @@ def verification_summary(result):
 
 # ---------------------------------------------------------------- calendar
 def ics(program):
+    if not program.get("deadline"):
+        return None
     d = program["deadline"].replace("-", "")
     uid = f"{program['id']}-{d}@study-abroad-advisor"
     return "\r\n".join([
@@ -665,7 +710,10 @@ def mock_reply(candidates, profile, scholarships, today, attempt):
     picks = rated[:4]
     out = []
     for gaps, cost, i, p in picks:
-        out.append({"id": p["id"], "tier": "Safety" if gaps == 0 else "Target" if gaps == 1 else "Dream",
+        tier = "Safety" if gaps == 0 else "Target" if gaps == 1 else "Dream"
+        if tier == "Safety" and safety_blockers(p, assess(p, profile, scholarships, today)["checks"]):
+            tier = "Target"  # a requirement is not stated: Safety can't be confirmed
+        out.append({"id": p["id"], "tier": tier,
                     "why": f"{gaps} requirement gap(s).",
                     **{k: p[k] for k in ("ielts_overall", "ielts_min_band", "tuition_amount", "tuition_currency", "deadline")}})
     if attempt == 1:
@@ -674,9 +722,11 @@ def mock_reply(candidates, profile, scholarships, today, attempt):
             next(o for o in out if o["id"] == worst[3]["id"])["tier"] = "Safety"
     best = min(rated, key=lambda r: r[1])
     lines = [f"**[Mock answer]** Lowest yearly cost: **{best[3]['school']}** ({best[3]['program']}) [{best[2]}]."]
-    lines += [f"- {p['school']}: deadline {p['deadline']} [{i}]" for _, _, i, p in picks]
-    first = min((p for *_, p in picks), key=lambda p: p["deadline"])
-    plan = [{"date": today.isoformat(), "task": "Shortlist programs and book an IELTS date"},
-            {"date": first["deadline"], "task": "Submit first application", "program_id": first["id"]}]
+    lines += [f"- {p['school']}: deadline {p['deadline'] or 'not stated'} [{i}]" for _, _, i, p in picks]
+    plan = [{"date": today.isoformat(), "task": "Shortlist programs and book an IELTS date"}]
+    dated = [p for *_, p in picks if p.get("deadline")]
+    if dated:
+        first = min(dated, key=lambda p: p["deadline"])
+        plan.append({"date": first["deadline"], "task": "Submit first application", "program_id": first["id"]})
     return json.dumps({"answer": "\n".join(lines), "programs": out, "plan": plan,
                        "checklist": ["Check whether living costs in the city match the estimate"]})

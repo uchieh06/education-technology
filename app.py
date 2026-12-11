@@ -390,10 +390,13 @@ h1, h2, h3 {font-family: var(--serif) !important; font-weight: 400 !important; l
 .bp-grid label {display:block; font-family: var(--mono); font-size: .56rem; letter-spacing: .18em; color: var(--muted);}
 .bp-grid b {font-family: var(--mono); font-size: .88rem; font-weight: 600; color: var(--ink); white-space: nowrap;}
 .bp-grid small {display:block; font-family: var(--mono); font-size: .64rem; color: var(--red); letter-spacing: .06em;}
+.bp-grid .ns {color: var(--muted); font-size: .8rem;} .bp-grid small.ns {font-size: .62rem;}
 .gate {color: #fff !important; padding: 1px 7px; border-radius: 3px; font-size: .78rem !important; letter-spacing: .12em;}
 .bp-reqs {display:grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 4px 14px; margin-top: 8px; font-family: var(--mono); font-size: .72rem; letter-spacing: .02em;}
 .bp-reqs .ok {color: var(--green);} .bp-reqs .no {color: var(--red);} .bp-reqs .na, .bp-reqs .na span {color: var(--muted);}
 .bp-fail {margin-top: 8px; padding: 8px 10px; border: 1.5px dashed var(--red); border-radius: 4px; color: var(--red); font-size: .78rem;}
+.bp-cap {margin-top: 6px; font-family: var(--mono); font-size: .7rem; color: var(--warn, #9A5B13); letter-spacing: .02em;}
+.bp-cap::before {content: "▲ ";}
 .bp-fail ul {margin: 4px 0 0 16px; padding: 0;} .bp-fail .redstamp {margin-left: 0;}
 .failnote {font-family: var(--mono); font-size: .72rem; color: var(--red); margin: 4px 0 10px;}
 .bp-reqs span {color: var(--ink);}
@@ -632,6 +635,10 @@ def program_card(p, mid):
         + f"<div><span>TUITION {sym}{p['tuition']:,}{living} · BUDGET</span> {mark(cost_ok)}</div>"
     )
     days = p["days_left"]
+    if p.get("deadline"):
+        departure = f"<b>{ticket_date(p['deadline'])}</b><small>in {days} days</small>"
+    else:  # no date published yet: say so instead of guessing
+        departure = '<b class="ns">NOT STATED</b><small class="ns">check official page</small>'
     note = (f"Cost ≈ NT${p['cost_twd']:,.0f}/yr ({esc(p['cost_basis'])}) vs. budget NT${int(ss.f_budget):,}"
             f" · rate {esc(', '.join(p['rates']))} ({esc(config.FX_AS_OF)}).")
     if p["scholarship"]:
@@ -640,6 +647,8 @@ def program_card(p, mid):
                  f"({CURRENCY.get(s['currency'], '')}{s['amount']:,}) — not used for the tier. {demo_html()}")
     if p.get("why"):
         note += f"<br>{esc(p['why'])}"
+    if p.get("safety_blockers"):  # a deciding requirement is not stated: Target at most
+        note += "".join(f'<div class="bp-cap">{esc(x)}</div>' for x in p["safety_blockers"])
     if p.get("issues"):
         note += ('<div class="bp-fail"><span class="redstamp">CHECK FAILED</span><ul>'
                  + "".join(f"<li>{esc(x)}</li>" for x in p["issues"]) + "</ul></div>")
@@ -651,7 +660,7 @@ def program_card(p, mid):
 <div class="bp-school">{esc(p['school'])}</div>
 <div class="bp-grid">
   <div><label>GATE</label><b class="gate" style="background:{GATE[p['tier']]}">{esc(str(p.get('tier_given') or p['tier']).upper())}</b></div>
-  <div><label>DEPARTURE</label><b>{ticket_date(p['deadline'])}</b><small>in {days} days</small></div>
+  <div><label>DEPARTURE</label>{departure}</div>
   <div><label>BOARDING</label><b>{esc(p.get('intake', '').upper())}</b></div>
 </div>
 <div class="bp-reqs">{reqs}</div>
@@ -664,14 +673,17 @@ def program_card(p, mid):
             st.html(
                 f'<div class="stub"><label>FLIGHT</label><b>{esc(p["id"])}</b>'
                 f'<label>GATE</label><b style="color:{GATE[p["tier"]]}">{p["tier"].upper()}</b>'
-                f'<div class="barcode"></div><div class="barcode-id">{esc(p["id"].replace("-", ""))}{p["deadline"].replace("-", "")}</div></div>'
+                f'<div class="barcode"></div><div class="barcode-id">{esc(p["id"].replace("-", "").upper())}{(p.get("deadline") or "").replace("-", "")}</div></div>'
             )
             st.link_button("Official page ↗", p["url"], key=f"url_{mid}_{p['id']}", width="stretch")
+            ics = system2.ics(p)
             st.download_button(
-                "Add to calendar", system2.ics(p), file_name=f"{p['id']}-deadline.ics",
+                "Add to calendar" if ics else "No deadline yet", ics or "", file_name=f"{p['id']}-deadline.ics",
                 mime="text/calendar", key=f"ics_{mid}_{p['id']}", on_click="ignore", width="stretch",
+                disabled=ics is None, help=None if ics else "The official page does not state a deadline yet.",
             )
-    src = f'<a href="{esc(p["url"])}" target="_blank">{esc(p["url"])}</a> · last verified {esc(p["last_verified"])}'
+    src = (f'<a href="{esc(p["url"])}" target="_blank">{esc(p["url"])}</a> · '
+           f'last verified {esc(p["last_verified"] or "not yet")}')
     if p.get("source_n"):
         src = f"[{p['source_n']}] " + src
     if p["stale"]:
@@ -740,7 +752,7 @@ def render_s2(m):
     if rest:
         lines = "".join(
             f'<div class="src">[{s["n"]}] {esc(s["title"])} · <a href="{esc(s["url"])}" target="_blank">{esc(s["url"])}</a>'
-            f' · last verified {esc(s["last_verified"])}'
+            f' · last verified {esc(s["last_verified"] or "not yet")}'
             + ('<span class="redstamp">CHECK OFFICIAL PAGE</span>' if s["stale"] else "") + "</div>"
             for s in rest
         )
@@ -1036,7 +1048,8 @@ def plan_panel():
             continue
         any_demo |= any(p.get("origin") != "real" for p in r["programs"])
         for p in r["programs"]:
-            items[(p["deadline"], p["id"])] = ("deadline", f"Deadline · {p['school']}")
+            if p.get("deadline"):  # a deadline that is not stated has no stop on the itinerary
+                items[(p["deadline"], p["id"])] = ("deadline", f"Deadline · {p['school']}")
         for x in r["plan"]:
             items[(str(x.get("date")), x.get("task"))] = ("step", x.get("task"))
         for j in range(len(r["checklist"])):

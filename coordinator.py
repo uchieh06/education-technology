@@ -135,10 +135,11 @@ async def _gather(user_id, question, fallback_profile, say):
             for p in await c.tool("program_db", "search_programs", country=country, field=field):
                 found.setdefault(p["id"], p)
         candidates = list(found.values())[:8]
-        if candidates:
-            say(f"Counting days to {len(candidates)} deadline(s) (date_tool)…")
-        for p in candidates:
-            p["days_left"] = await c.tool("date_tool", "days_until", date=p["deadline"])
+        dated = [p for p in candidates if p.get("deadline")]
+        if dated:
+            say(f"Counting days to {len(dated)} deadline(s) (date_tool)…")
+        for p in candidates:  # a deadline that is not stated yet has no countdown
+            p["days_left"] = await c.tool("date_tool", "days_until", date=p["deadline"]) if p.get("deadline") else None
         all_programs = await c.resource("program_db", "programs://all")
         info = await c.resource("program_db", "programs://info")
     finally:

@@ -38,6 +38,7 @@ FIELD_ALIASES = {
     "Data Science": ["data science", "data analytics", "analytics"],
     "Business Administration": ["mba", "business administration"],
     "Information Systems": ["information systems", "information management", "business analytics"],
+    "Marketing": ["marketing", "digital marketing"],
 }
 
 COUNTRY_WORDS = {
@@ -52,4 +53,5 @@ COUNTRY_WORDS = {
 CITY_NAMES = {
     "LON": "London", "MAN": "Manchester", "LBA": "Leeds", "SYD": "Sydney", "ADL": "Adelaide",
     "CHI": "Chicago", "SAN": "San Diego", "ICT": "Wichita", "PIT": "Pittsburgh", "AMS": "Amsterdam",
+    "GLA": "Glasgow", "MEL": "Melbourne", "BUF": "Buffalo", "PHX": "Phoenix",
 }

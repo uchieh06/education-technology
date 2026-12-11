@@ -24,6 +24,9 @@ REQUIRED = {
     "tuition_amount": (int, float), "tuition_currency": str, "intake": str, "deadline": str,
     "official_url": str, "requirements_url": str, "last_verified": str, "source_note": str,
 }
+# Required keys that may be null when the official page does not state the value
+# (shown as "Not stated: check official page"; Feasibility shows "not checked").
+NULLABLE = {"ielts_overall", "ielts_min_band", "deadline", "requirements_url"}
 OPTIONAL = {
     "city": str, "gpa_min": (int, float), "gpa_scale": (int, float),
     "living_cost_amount": (int, float), "living_cost_currency": str, "living_cost_source": str,
@@ -38,14 +41,19 @@ def iso(value):
 
 
 def check(records):
-    errors, warnings, stale, examples = [], [], [], []
+    errors, warnings, stale, examples, not_stated = [], [], [], [], []
     today, seen = date.today(), set()
     for i, p in enumerate(records, 1):
         rid = p.get("id", f"record #{i}")
         err = lambda msg: errors.append(f"{rid}: {msg}")  # noqa: E731
         for key, typ in REQUIRED.items():
-            if key not in p or p[key] in (None, ""):
+            if key not in p:
                 err(f"missing required field '{key}'")
+            elif p[key] is None and key in NULLABLE:
+                not_stated.append(f"{rid}: {key}")
+            elif p[key] in (None, ""):
+                err(f"required field '{key}' is empty" + (" (fill in the date you checked the official page)"
+                                                          if key == "last_verified" else ""))
             elif not isinstance(p[key], typ) or isinstance(p[key], bool):
                 err(f"'{key}' should be {typ}, got {type(p[key]).__name__}")
         for key, typ in OPTIONAL.items():
@@ -98,7 +106,7 @@ def check(records):
             stale.append(f"{rid}: last verified {verified} ({(today - verified).days} days ago) — {p.get('official_url')}")
         if str(p.get("source_note", "")).upper().startswith("EXAMPLE"):
             examples.append(rid)
-    return errors, warnings, stale, examples
+    return errors, warnings, stale, examples, not_stated
 
 
 def main():
@@ -108,12 +116,13 @@ def main():
     except (OSError, json.JSONDecodeError, KeyError) as e:
         print(f"Cannot read {path}: {e}")
         return 1
-    errors, warnings, stale, examples = check(records)
+    errors, warnings, stale, examples, not_stated = check(records)
     real = len(records) - len(examples)
     print(f"{path.name}: {len(records)} records ({real} real, {len(examples)} EXAMPLE templates)\n")
     for title, items in (("ERRORS", errors), ("WARNINGS", warnings),
                          (f"OLDER THAN {config.STALE_DAYS} DAYS — re-check the official page", stale),
-                         ("EXAMPLE templates (never served; replace or delete)", examples)):
+                         ("EXAMPLE templates (never served; replace or delete)", examples),
+                         ("NOT STATED on the official page (allowed; shown as 'Not stated: check official page')", not_stated)):
         if items:
             print(f"{title}:")
             for x in items:

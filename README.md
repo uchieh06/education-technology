@@ -146,7 +146,7 @@ python scripts/check_mcp.py
 2. 複製一筆 `EXAMPLE` 紀錄，依官網填寫每個欄位（說明在檔案開頭的 `schema`）：
    - 必填：`id, school, program, country, city_code, degree, field, ielts_overall, ielts_min_band, tuition_amount, tuition_currency, intake, deadline, official_url, requirements_url, last_verified, source_note`
    - 選填（沒有官方資料就填 `null`，檢查會顯示「not checked: no official data」，不會用猜的）：`gpa_min, gpa_scale, living_cost_amount, living_cost_currency, living_cost_source, city`
-   - `field` 請用 `Computer Science`、`Data Science`、`Business Administration`、`Information Systems`（`config.FIELD_ALIASES`），搜尋才找得到。
+   - `field` 請用 `Computer Science`、`Data Science`、`Business Administration`（MBA 用這個）、`Information Systems`、`Marketing`（`config.FIELD_ALIASES`），搜尋才找得到。
    - `last_verified` 填你看官網的日期；`source_note` 寫數字從哪裡來，**不要**以 `EXAMPLE` 開頭。
    - 有生活費時預算檢查用「學費 + 生活費」，沒有就只用學費，畫面會註明。
 3. 填完刪掉 3 筆 EXAMPLE 範本（它們本來就不會被使用）。
