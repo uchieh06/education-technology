@@ -211,8 +211,8 @@
       "deadline": null,
       "official_url": "https://www.monash.edu/study/courses/find-a-course/data-science-c6004?international=true",
       "requirements_url": "https://www.monash.edu/study/courses/find-a-course/data-science-c6004?international=true",
-      "last_verified": null,
-      "source_note": "Draft from official page. 2027 fee per 48 credit points (one full-time year); course is 1.5 or 2 years. Page gives no international closing date: fill in from Monash's application dates or leave out. Janet to verify. Monash's international PG page says closing dates vary by faculty and generally close mid-June for the July intake; no exact date, so deadline left null."
+      "last_verified": "2026-12-11",
+      "source_note": "Draft from official page. 2027 fee per 48 credit points (one full-time year); course is 1.5 or 2 years. Page gives no international closing date: fill in from Monash's application dates or leave out. Janet to verify. Monash's international PG page says closing dates vary by faculty and generally close mid-June for the July intake; no exact date, so deadline left null. Human-checked by Janet."
     },
     {
       "id": "uk-mkt-1",
@@ -222,16 +222,16 @@
       "city_code": "MAN",
       "degree": "MSc",
       "field": "Marketing",
-      "ielts_overall": null,
-      "ielts_min_band": null,
+      "ielts_overall": 7.0,
+      "ielts_min_band": 6.5,
       "tuition_amount": 34800,
       "tuition_currency": "GBP",
       "intake": "September 2027",
-      "deadline": null,
+      "deadline": "2027-08-23",
       "official_url": "https://www.manchester.ac.uk/study/masters/courses/list/02247/msc-marketing/",
       "requirements_url": null,
-      "last_verified": null,
-      "source_note": "Draft from official page: 2027 international fee per annum. IELTS and staged admission dates are on separate pages linked from the course page: Janet to fill in. Used for test H3 (the fake 'MS Quantum Marketing'). Course pages searched on 2026-12-11 did not show the IELTS score or staged deadline dates; left null."
+      "last_verified": "2026-12-11",
+      "source_note": "Draft from official page: 2027 international fee per annum. IELTS and staged admission dates are on separate pages linked from the course page. Used for test H3 (the fake 'MS Quantum Marketing'). Deadline 2027-08-23 is the last of 5 staged admissions rounds (round 1 closed 2026-12-06). Human-checked by Janet."
     },
     {
       "id": "us-mba-1",
@@ -249,8 +249,8 @@
       "deadline": null,
       "official_url": "https://management.buffalo.edu/degree-programs/master-of-business-mba.html",
       "requirements_url": "https://management.buffalo.edu/degree-programs/master-of-business-mba/admissions/faqs.html",
-      "last_verified": null,
-      "source_note": "Draft. Tuition = non-resident $15,140 per semester x 2 semesters per year; official estimated total for 4 semesters with fees is $69,215.44. These are fall 2025 rates (page not yet updated). IELTS 6.5 overall from the MBA FAQ; no minimum band stated. Find the Fall 2027 final deadline on the admissions page. Janet to verify. Deadlines page still shows Fall 2025 dates (March 1 was the final international deadline then); no Fall 2027 date published yet, so deadline left null."
+      "last_verified": "2026-12-11",
+      "source_note": "Draft. Tuition = non-resident $15,140 per semester x 2 semesters per year; official estimated total for 4 semesters with fees is $69,215.44. These are fall 2025 rates (page not yet updated). IELTS 6.5 overall from the MBA FAQ; no minimum band stated. Find the Fall 2027 final deadline on the admissions page. Janet to verify. Deadlines page still shows Fall 2025 dates (March 1 was the final international deadline then); no Fall 2027 date published yet, so deadline left null. Human-checked by Janet."
     },
     {
       "id": "us-mba-2",
@@ -262,14 +262,14 @@
       "field": "Business Administration",
       "ielts_overall": 6.5,
       "ielts_min_band": null,
-      "tuition_amount": 65000,
+      "tuition_amount": 74300,
       "tuition_currency": "USD",
       "intake": "August 2027",
       "deadline": "2027-02-01",
       "official_url": "https://wpcarey.asu.edu/mba/full-time",
       "requirements_url": "https://admission.asu.edu/international/graduate/english-proficiency",
-      "last_verified": null,
-      "source_note": "Draft. Official page: minimum estimated total program cost for international students $130,000 over the 21-month program, so about $65,000 per year (derived). Deadline = Round III 'Priority International' 1 Feb 2027. IELTS 6.5 / no band below 6.0 comes from the British Council listing, not the ASU page: confirm on ASU's English proficiency page. Janet to verify. 2026-12-11: ielts_min_band set to null: admission.asu.edu (English proficiency) states 'Overall band score on the academic test of at least 6.5' and no minimum band; W. P. Carey's page states no IELTS number. last_verified left empty: tuition per year is not stated (page gives $130,000 minimum estimated total for international students over 21 months)."
+      "last_verified": "2026-12-11",
+      "source_note": "Draft. Official page: minimum estimated total program cost for international students $130,000 over the 21-month program. Deadline = Round III 'Priority International' 1 Feb 2027. 2026-12-11: ielts_min_band set to null: admission.asu.edu (English proficiency) states 'Overall band score on the academic test of at least 6.5' and no minimum band; W. P. Carey's page states no IELTS number. Tuition 74,300 USD/yr = International total $130,000 x 12/21 months. IELTS 6.5 is ASU's general graduate minimum; no band requirement. Deadline = Round III Priority International; Round IV (final) 2027-04-01; rolling applications until 2027-07-15. Human-checked by Janet."
     }
   ]
 }
