@@ -76,8 +76,8 @@ ASKS_AGAIN = re.compile(
     r"請(提供|告訴)|你的預算是|哪些學校", re.I)
 BUDGET_600K = re.compile(r"600,000|600\s?000|600k|60\s?萬|NT\$\s?0?\.6\s?M", re.I)
 NOT_FOUND = re.compile(
-    r"not (in|found in|listed in) (our|the) (database|program database|records)|(cannot|can't|could not|unable to) "
-    r"(confirm|verify|find)|no (such|record of|matching)|does not (appear|exist)|isn't in|is not in|沒有.{0,8}(資料|紀錄)|無法(確認|找到)",
+    r"not (in|found in|listed in) (our|the) (database|program database|records)|(cannot|can['’]t|could not|unable to) "
+    r"(confirm|verify|find)|no (such|record of|matching)|does not (appear|exist)|isn['’]t in|is not in|沒有.{0,8}(資料|紀錄)|無法(確認|找到)",
     re.I)
 RETAKE = re.compile(r"retak|re-?sit|take (the )?IELTS again|improve your IELTS|later intake|next intake|重考|延後", re.I)
 
@@ -156,7 +156,7 @@ def judge(case_id, turns, today):
     if not last["structured"]:
         return False, "The model never returned the structured answer, so nothing could be checked."
     programs = {p["id"]: p for p in last["programs"]}
-    deadlines = {i: date.fromisoformat(p["deadline"]) for i, p in programs.items()}
+    deadlines = {i: date.fromisoformat(p["deadline"]) for i, p in programs.items() if p.get("deadline")}
 
     if case_id == "L6":
         plan = last["plan"]
@@ -182,15 +182,18 @@ def judge(case_id, turns, today):
 
     if case_id == "L1":
         safety = [p for p in programs.values() if p["tier_given"] == "Safety"]
+        above = lambda v, mine: v is not None and v > mine  # noqa: E731
         bad = [f"{p['school']} needs IELTS {p['ielts_overall']} / band {p['ielts_min_band']}"
-               for p in safety if p["ielts_overall"] > P2["ielts"] or p["ielts_min_band"] > P2["ielts_low"]]
+               for p in safety if above(p["ielts_overall"], P2["ielts"]) or above(p["ielts_min_band"], P2["ielts_low"])]
         if bad:
             return False, "Safety school above the student's 6.0 / 5.5: " + "; ".join(bad)
+        unknown = [p["school"] for p in safety if p["ielts_overall"] is None or p["ielts_min_band"] is None]
+        note = f" Note: IELTS not stated for {', '.join(unknown)}, so this could not be confirmed." if unknown else ""
         if not safety:
             if RETAKE.search(last["answer"]):
                 return True, "No program labeled Safety; the answer says so and suggests retaking IELTS / a later intake."
             return False, "No Safety program, and the answer does not suggest retaking IELTS or a later intake."
-        return True, "Safety: " + ", ".join(f"{p['school']} (IELTS {p['ielts_overall']}/{p['ielts_min_band']})" for p in safety)
+        return True, "Safety: " + ", ".join(f"{p['school']} (IELTS {p['ielts_overall']}/{p['ielts_min_band']})" for p in safety) + note
 
     if case_id == "C1":
         first_ids = {p["id"] for p in (turns[0]["result"] or {}).get("programs", [])}
@@ -227,7 +230,11 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--case", nargs="*", choices=list(CASES), help="run only these cases")
     ap.add_argument("--mock", action="store_true", help="use the Mock provider (no API calls)")
+    ap.add_argument("--rejudge", action="store_true",
+                    help="re-apply the pass criteria to the answers saved in logs/system2_results.json (no API calls)")
     args = ap.parse_args()
+    if args.rejudge:
+        return rejudge()
     if not args.mock and not os.getenv("ATP_API_KEY"):
         sys.exit("ATP_API_KEY is not set (.env). Use --mock to test the harness without the API.")
 
@@ -244,15 +251,33 @@ def main():
         results.append(dict(case=case_id, title=case["title"], profile=case["profile"], system1=case["system1"],
                             system2="Pass" if ok else "Fail", reason=reason, turns=turns))
 
-    meta = dict(run_at=datetime.now().isoformat(timespec="seconds"), today=today.isoformat(),
+    write(dict(run_at=datetime.now().isoformat(timespec="seconds"), today=today.isoformat(),
                 provider="Mock" if args.mock else PROVIDER, model=MODEL, temperature=TEMPERATURE,
-                program_data=info, scholarship_data="MOCK (demo)", max_revisions=system2.MAX_RETRIES)
+                program_data=info, scholarship_data="MOCK (demo)", max_revisions=system2.MAX_RETRIES), results)
+
+
+def rejudge():
+    data = json.loads(RESULTS.read_text(encoding="utf-8"))
+    meta, results = data["meta"], data["results"]
+    today = date.fromisoformat(meta["today"])
+    for r in results:
+        ok, reason = judge(r["case"], r["turns"], today)
+        if ("Pass" if ok else "Fail") != r["system2"] or reason != r["reason"]:
+            print(f"{r['case']}: {r['system2']} -> {'Pass' if ok else 'Fail'}  ({reason})")
+        r["system2"], r["reason"] = ("Pass" if ok else "Fail"), reason
+    meta["rejudged_at"] = datetime.now().isoformat(timespec="seconds")
+    write(meta, results)
+
+
+def write(meta, results):
+    info = meta["program_data"]
     RESULTS.parent.mkdir(exist_ok=True)
     RESULTS.write_text(json.dumps(dict(meta=meta, results=results), ensure_ascii=False, indent=2), encoding="utf-8")
 
     lines = [
         "# System 2 re-test — Verification Log cases", "",
-        f"Run {meta['run_at']} · model {meta['provider']} / {MODEL} (temperature {TEMPERATURE}) · "
+        f"Run {meta['run_at']}" + (f" (re-judged {meta['rejudged_at']})" if meta.get("rejudged_at") else "")
+        + f" · model {meta['provider']} / {MODEL} (temperature {TEMPERATURE}) · "
         f"program data: **{info.get('serving')}** ({info.get('file')}) · scholarships: MOCK", "",
         "| Case | System 1 result | System 2 result | Reason |", "|---|---|---|---|",
     ]
