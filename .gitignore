@@ -4,3 +4,5 @@ logs/
 __pycache__/
 data/profiles.json
 data/profiles.tmp
+data/conversations.json
+data/conversations.tmp

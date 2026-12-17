@@ -22,6 +22,7 @@ PROGRAM_FILE = DATA_DIR / "programs.json"
 PROGRAM_DEMO_FILE = DATA_DIR / "programs_demo.json"
 SCHOLARSHIP_DEMO_FILE = DATA_DIR / "scholarships_demo.json"  # Scholarship DB is still MOCK
 PROFILE_FILE = DATA_DIR / "profiles.json"
+CONVERSATION_FILE = DATA_DIR / "conversations.json"  # chat history per student (git-ignored)
 
 STALE_DAYS = 30
 

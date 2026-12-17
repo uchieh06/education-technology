@@ -3,9 +3,12 @@
 Tools
   get_profile(user_id)            the saved profile, {} if there is none
   update_profile(user_id, fields) merge fields into the profile and save it
+  save_conversation(user_id, conversation_id, title, messages)   store one chat
+  list_conversations(user_id)     the student's chats, newest first (no messages)
+  get_conversation(user_id, conversation_id)                     one chat with its messages
 
-Profiles are stored in data/profiles.json (git-ignored), so they survive
-page reloads and restarts.
+Profiles are stored in data/profiles.json and chats in data/conversations.json
+(both git-ignored), so they survive page reloads and restarts.
 
 Run on its own:  python mcp_servers/student_profile.py
 """
@@ -65,6 +68,49 @@ def update_profile(user_id: str, fields: dict) -> dict:
     data[user_id] = profile
     _write_all(data)
     return profile
+
+
+def _read_conversations():
+    try:
+        return json.loads(config.CONVERSATION_FILE.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def _write_conversations(data):
+    config.CONVERSATION_FILE.parent.mkdir(exist_ok=True)
+    tmp = config.CONVERSATION_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp, config.CONVERSATION_FILE)  # atomic
+
+
+@mcp.tool()
+def save_conversation(user_id: str, conversation_id: str, title: str, messages: list[dict]) -> dict:
+    """Create or overwrite one conversation of this student."""
+    data = _read_conversations()
+    mine = data.setdefault(user_id, {})
+    mine[conversation_id] = {
+        "id": conversation_id, "title": title[:80], "messages": messages,
+        "created_at": mine.get(conversation_id, {}).get("created_at") or datetime.now().isoformat(timespec="seconds"),
+        "updated_at": datetime.now().isoformat(timespec="seconds"),
+    }
+    _write_conversations(data)
+    return {"id": conversation_id, "messages": len(messages)}
+
+
+@mcp.tool()
+def list_conversations(user_id: str) -> list[dict]:
+    """The student's conversations, newest first, without the messages."""
+    rows = [{"id": c["id"], "title": c["title"], "updated_at": c["updated_at"],
+             "questions": sum(m.get("role") == "user" for m in c["messages"])}
+            for c in _read_conversations().get(user_id, {}).values()]
+    return sorted(rows, key=lambda r: r["updated_at"], reverse=True)
+
+
+@mcp.tool()
+def get_conversation(user_id: str, conversation_id: str) -> dict:
+    """One conversation with its messages; {} if it does not exist."""
+    return _read_conversations().get(user_id, {}).get(conversation_id, {})
 
 
 if __name__ == "__main__":

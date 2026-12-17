@@ -165,6 +165,7 @@ def run_and_log(mode, messages, system=SYSTEM_PROMPT, mock=None, label=None):
 
 # ---------------------------------------------------------------- UI helpers
 ss = st.session_state
+ss.setdefault("session_tag", uuid.uuid4().hex[:8])  # tells this session's run numbers from older ones
 TODAY = date.today()  # Date tool: the real date, never the model's guess
 RESULT_ICON = {"Not reviewed": "○", "Pass": "✓", "Fail": "✕"}
 TYPES = ["", "Hallucination", "Logic error", "Weak advice", "Security", "Context loss"]
@@ -484,6 +485,7 @@ h1, h2, h3 {font-family: var(--serif) !important; font-weight: 400 !important; l
 .pending {font-family: var(--mono); font-size: .72rem; letter-spacing: .14em; color: var(--blue); padding: 12px 4px;}
 .pending .dots::after {content: ""; animation: dots 1.2s steps(4) infinite;}
 @keyframes dots {0% {content: "";} 25% {content: ".";} 50% {content: "..";} 75% {content: "...";}}
+[class*="st-key-scrolljs_"] {position: absolute !important; width: 0; height: 0; overflow: hidden; margin: 0; padding: 0;}
 .st-key-newchat button {font-family: var(--mono); font-size: .7rem; letter-spacing: .12em; text-transform: uppercase; border-radius: 4px;}
 </style>
 """
@@ -569,6 +571,88 @@ def open_profile_store():
             if saved.get(k) is not None:
                 ss[f"f_{k}"] = saved[k]
         ss.saved_profile, ss.profile_saved = profile(), True
+    conv = st.query_params.get("c")
+    try:
+        if not (conv and open_conversation(conv)):
+            new_conversation()
+    except Exception as e:  # history unreachable: start fresh, keep the page usable
+        new_conversation()
+        ss.profile_error = f"Chat history unreachable: {e}"
+
+
+# ---------------------------------------------------------------- chat history (MCP)
+def conversation_title():
+    first = next((m for m in ss.chat if m["role"] == "user"), None)
+    text = (first or {}).get("display") or "New conversation"
+    return text if len(text) <= 60 else text[:57] + "…"
+
+
+def conversation_snapshot():
+    """The chat as plain JSON for the store: answers keep their cards, stamps, sources
+    and MCP call log, but not the full copy of the database; checklist ticks are kept."""
+    out = []
+    for m in ss.chat:
+        m2 = dict(m)
+        if m2.get("s2"):
+            r = dict(m2["s2"])
+            ctx = r.get("ctx") or {}
+            r["ctx"] = {k: ctx.get(k) for k in ("today", "profile_source", "data_info", "trace", "countries", "field")}
+            m2["s2"] = r
+            m2["checked"] = [j for j in range(len(r.get("checklist") or [])) if ss.get(f"chk_{m['id']}_{j}")]
+        if m2.get("runs"):  # run numbers only mean something inside the session that made them
+            m2["runs_session"] = ss.session_tag
+        out.append(m2)
+    return json.loads(json.dumps(out, default=str))
+
+
+def save_conversation():
+    """Store the current chat (no-op when it is empty). Never breaks the page."""
+    if not ss.chat:
+        return
+    try:
+        coordinator.save_conversation(ss.uid, ss.conv_id, conversation_title(), conversation_snapshot())
+        st.query_params["c"] = ss.conv_id
+        if ss.get("conv_list") is not None:  # update the sidebar list here: saves one MCP call
+            row = {"id": ss.conv_id, "title": conversation_title(),
+                   "updated_at": datetime.now().isoformat(timespec="seconds"),
+                   "questions": sum(m["role"] == "user" for m in ss.chat)}
+            ss.conv_list = [row] + [c for c in ss.conv_list if c["id"] != ss.conv_id]
+    except Exception as e:
+        st.toast(f"Could not save this conversation: {e}", icon=":material/error:")
+
+
+def open_conversation(conv_id):
+    """Replace the chat with a stored conversation (restores checklist ticks)."""
+    conv = coordinator.get_conversation(ss.uid, conv_id)
+    if not conv:
+        return False
+    for m in conv["messages"]:
+        for j in m.pop("checked", []) or []:
+            ss[f"chk_{m['id']}_{j}"] = True
+        if m.pop("runs_session", None) != ss.session_tag:  # after a reload the Test log restarts at
+            m.pop("runs", None)                              # Run 1: old numbers would name other runs
+    ss.chat, ss.conv_id, ss.pending = conv["messages"], conv_id, None
+    st.query_params["c"] = conv_id
+    return True
+
+
+def start_new_chat():
+    """on_click for "New chat": runs before the redraw, so no st.rerun() is needed."""
+    save_conversation()  # keep this chat (and its ticks) in the history
+    new_conversation()
+
+
+def switch_conversation(conv_id):
+    """on_click for a conversation in the sidebar list."""
+    save_conversation()  # keep the open chat before switching
+    if not open_conversation(conv_id):
+        st.toast("That conversation could not be found.", icon=":material/error:")
+
+
+def new_conversation():
+    ss.chat, ss.pending, ss.conv_id = [], None, uuid.uuid4().hex[:10]
+    if "c" in st.query_params:
+        del st.query_params["c"]
 
 
 def sync_profile():
@@ -784,7 +868,52 @@ def render_message(i, m):
                 render_s2(m)
         else:
             render_s2(m)
-        st.html(f'<div class="runs">RUNS {" · ".join("#" + str(r) for r in m["runs"])}</div>')
+        if m.get("runs"):  # dropped from chats reopened after a reload (see open_conversation)
+            st.html(f'<div class="runs">RUNS {" · ".join("#" + str(r) for r in m["runs"])}</div>')
+
+
+# ---------------------------------------------------------------- scrolling
+# Streamlit keeps the chat "stuck to the bottom", so a long answer opens at its end.
+# These scripts run in an invisible component frame (same origin as the page):
+#   to the bottom   right after a question is sent (see the question + progress)
+#   to the answer   when the answer arrives (read it from the top); scrolling up also
+#                   releases Streamlit's stick-to-bottom so it is not pulled down again.
+# They retry for a moment while the layout settles and stop as soon as the user scrolls.
+SCROLL_JS = """<script>
+(() => {
+  const d = window.parent.document;
+  const box = () => d.querySelector('[data-testid="stAppScrollToBottomContainer"]')
+                    || d.querySelector('[data-testid="stMain"]');
+  let stop = false;  // only a real user action (isTrusted) stops the script
+  ['wheel', 'touchstart', 'keydown'].forEach(ev => d.addEventListener(ev, e => { if (e.isTrusted) stop = true; }, {passive: true}));
+  const target = %s;
+  let n = 0;
+  const go = () => {
+    const sc = box();
+    if (stop || !sc) return;
+    if (target === 'bottom') {
+      sc.scrollTop = sc.scrollHeight;
+    } else {
+      const el = d.querySelector('.st-key-' + target);
+      if (el) {
+        sc.scrollTop += el.getBoundingClientRect().top - sc.getBoundingClientRect().top - 24;
+        // tell Streamlit's stick-to-bottom that we scrolled up, so it does not pull back down
+        sc.dispatchEvent(new WheelEvent('wheel', {deltaY: -1, bubbles: true}));
+      }
+    }
+    if (++n < %d) setTimeout(go, 120);
+  };
+  setTimeout(go, 60);
+})();
+</script>"""
+
+
+def scroll_to(target, nonce, repeats=12):
+    """target: 'bottom' or a container key such as 'msg_bot_3'. nonce makes the
+    frame new each time, so the script runs once per question / answer.
+    Only our own fixed script goes in here, never user or model text."""
+    with st.container(key=f"scrolljs_{nonce}"):
+        st.iframe(SCROLL_JS % (json.dumps(target), repeats) + f"<!-- {nonce} -->", height=1)
 
 
 # ---------------------------------------------------------------- pipeline glue
@@ -841,6 +970,7 @@ def process_pending():
     # it sits in a slot that is cleared before the rerun so nothing lingers.
     slot = st.empty()
     status = slot.status("✈ Preparing your answer…", expanded=True)
+    scroll_to("bottom", user["id"])
 
     done = []
 
@@ -876,6 +1006,8 @@ def process_pending():
             e["verification"] = summary
     ss.chat.append(dict(role="assistant", content=result["answer"], s2=result, s1=s1,
                         runs=runs, id=uuid.uuid4().hex[:8]))
+    ss.scroll_to_answer = len(ss.chat) - 1  # open the new answer at its top
+    save_conversation()  # chat history, through the Student Profile MCP server
     st.rerun()
 
 
@@ -933,6 +1065,7 @@ def log_dialog():
 # ---------------------------------------------------------------- sidebar = passport
 init_state()
 ss.setdefault("compare", False)
+ss.setdefault("conv_id", uuid.uuid4().hex[:10])  # replaced by ?c= when a saved chat is reopened
 keep_state()
 open_profile_store()
 sync_profile()
@@ -944,6 +1077,21 @@ with st.sidebar:
     )
     data_page()
     st.selectbox("Load a test profile", list(PROFILES), key="preset", on_change=load_preset)
+    with st.expander("Past conversations", icon=":material/history:"):
+        if ss.get("conv_list") is None:
+            try:
+                ss.conv_list = coordinator.list_conversations(ss.uid)
+            except Exception as e:
+                ss.conv_list = []
+                st.caption(f"History unavailable: {e}")
+        if not ss.conv_list:
+            st.caption("No saved conversations yet. Each answer is saved automatically.")
+        for c in ss.conv_list[:15]:
+            current = c["id"] == ss.conv_id
+            when = c["updated_at"].replace("T", " ")[5:16]
+            label = ("● " if current else "") + f"{c['title']}  \n{when} · {c['questions']} Q"
+            st.button(label, key=f"conv_open_{c['id']}", width="stretch", disabled=current,
+                      on_click=switch_conversation, args=(c["id"],))
     with st.expander("Edit profile", icon=":material/person:"):
         st.text_input("Background", key="f_background")
         g1, g2 = st.columns(2)
@@ -1084,9 +1232,10 @@ FLIGHT_PATH = (
 )
 
 
-def message_box():
+def message_box(where):
+    # One key per place (pinned bottom bar or under the route cards).
     return st.chat_input("Message the advisor… (attach an SOP with the paperclip)",
-                         accept_file=True, file_type=["txt", "md"], key="message")
+                         accept_file=True, file_type=["txt", "md"], key=f"message_{where}")
 
 
 def chat_area():
@@ -1111,30 +1260,36 @@ def chat_area():
                             queue(SUGGESTIONS[j])
                             st.rerun()
             # with no messages yet the box sits right under the cards, not at the bottom of the window
-            sent = message_box()
-    for i, m in enumerate(ss.chat):
-        render_message(i, m)
-    if ss.pending:
-        process_pending()
-    if ss.chat:
-        with st.container(key="newchat"):
-            if st.button("New chat", icon=":material/add_comment:"):
-                ss.chat = []
-                st.rerun()
+            sent = message_box("inline")
+    with st.container(key=f"conv_{ss.conv_id}"):
+        for i, m in enumerate(ss.chat):
+            render_message(i, m)
+        i = ss.pop("scroll_to_answer", None)
+        if i is not None and i < len(ss.chat):
+            scroll_to(f"msg_bot_{i}", ss.chat[i]["id"], repeats=30)  # ~3.6 s while fonts/layout settle
+        if ss.pending:
+            process_pending()
+        if ss.chat:
+            with st.container(key="newchat"):
+                st.button("New chat", icon=":material/add_comment:", on_click=start_new_chat)
     return sent
 
 
 empty_state = not ss.chat and not ss.pending
-if ss.compare:  # full width for the two answers side by side
-    sent = chat_area()
-else:
+def page_layout():
+    if ss.compare:  # full width for the two answers side by side
+        return chat_area()
     main, side = st.columns([2.7, 1], gap="large")
     with main:
         sent = chat_area()
     with side, st.container(key="itinerary"):
         plan_panel()
+    return sent
+
+
+sent = page_layout()
 if not empty_state:
-    sent = message_box()  # pinned to the bottom once the conversation has started
+    sent = message_box("bottom")  # pinned to the bottom once the conversation has started
 if sent:
     text = sent if isinstance(sent, str) else (sent.text or "")
     files = [] if isinstance(sent, str) else list(sent.files or [])

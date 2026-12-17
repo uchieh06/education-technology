@@ -9,7 +9,10 @@ secondaryBackgroundColor = "#EAE3D5"
 textColor = "#1E1E24"
 borderColor = "#D6CCBA"
 baseRadius = "6px"
-font = "Inter:https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap, 'Noto Sans TC':https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&display=swap, sans-serif"
+# Names only: loading two fonts by URL in this one setting stopped Streamlit's frontend from
+# removing old elements (New chat left the previous chat on screen). Inter and Noto Sans TC
+# are loaded by the @import in app.py's CSS instead.
+font = "Inter, 'Noto Sans TC', sans-serif"
 headingFont = "'Instrument Serif':https://fonts.googleapis.com/css2?family=Instrument+Serif&display=swap, Georgia, serif"
 headingFontWeights = 400
 codeFont = "'IBM Plex Mono':https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&display=swap, monospace"

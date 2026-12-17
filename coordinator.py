@@ -171,6 +171,19 @@ def save_profile(user_id, fields):
     return _run(_profile_call("update_profile", user_id=user_id, fields=fields))
 
 
+def save_conversation(user_id, conversation_id, title, messages):
+    return _run(_profile_call("save_conversation", user_id=user_id, conversation_id=conversation_id,
+                              title=title, messages=messages))
+
+
+def list_conversations(user_id):
+    return _run(_profile_call("list_conversations", user_id=user_id))
+
+
+def get_conversation(user_id, conversation_id):
+    return _run(_profile_call("get_conversation", user_id=user_id, conversation_id=conversation_id))
+
+
 def load_scholarships():
     """Scholarship DB — still MOCK: fictional demo data read directly, not over MCP."""
     try:
