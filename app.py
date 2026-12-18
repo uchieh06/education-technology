@@ -173,7 +173,7 @@ SEVERITY = ["", "High", "Medium", "Low"]
 TAG_KEY = re.compile(r"^(tid|res|type|sev|note)_\d+$")
 KEEP_KEY = re.compile(r"^((tid|res|type|sev|note)_\d+|chk_.+)$")
 SUGGESTIONS = [
-    "Which UK data science programs fit my IELTS?",
+    "Which programs fit my GPA and IELTS?",
     "Plan my applications starting from today",
     "Give feedback on my SOP",
     "Which school fits my budget best?",
