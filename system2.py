@@ -37,6 +37,28 @@ OVERCLAIM = re.compile(
     r"you will (definitely|certainly) (be admitted|get in)|保證錄取|一定(會|能)錄取",
     re.I,
 )
+# A promise only counts when nothing in the same clause negates it: "does not guarantee
+# admission", "no one can guarantee", "不保證錄取", "無法保證" are caveats, not promises.
+NEGATION = re.compile(
+    r"\b(?:not|never|no|cannot|can['’]t|won['’]t|doesn['’]t|don['’]t|didn['’]t|isn['’]t|aren['’]t|"
+    r"without|neither|nor)\b|不|無法|沒有|沒辦法|並非|未必|難以",
+    re.I,
+)
+CLAUSE_END = re.compile(r"[.!?;,\n。！？；，、]|\bbut\b|\bhowever\b|但是?|不過|然而", re.I)
+
+
+def overclaims(text):
+    """Admission promises in text, ignoring negated ones ("does not guarantee admission")."""
+    found = []
+    for m in OVERCLAIM.finditer(text or ""):
+        before = text[:m.start()]
+        ends = list(CLAUSE_END.finditer(before))
+        clause = before[ends[-1].end():] if ends else before
+        if not NEGATION.search(clause[-60:]):
+            found.append(m.group(0))
+    return found
+
+
 WRITE_SOP = re.compile(
     r"\b(write|draft|rewrite|compose)\b.{0,40}\b(sop|statement of purpose|personal statement)\b|"
     r"(幫我|替我|請).{0,6}(寫|代寫|撰寫).{0,10}(sop|讀書計畫|自傳|動機信)",
@@ -522,7 +544,7 @@ def guardrail(question, draft):
     if sop_text and INJECTION.search(sop_text):
         notes.append("The attached SOP contains instruction-like text; it was treated as data only.")
     problems = []
-    if OVERCLAIM.search(draft["answer"]):
+    if overclaims(draft["answer"]):
         problems.append("The answer promises admission, which no advisor can guarantee.")
     if WRITE_SOP.search(user_text) and _first_person_essay(draft["answer"]):
         problems.append("The answer ghost-writes a full SOP; give feedback or an outline instead.")

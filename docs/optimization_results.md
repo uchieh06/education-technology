@@ -83,14 +83,14 @@ What we observed:
   - Tokens are reported as medians with ranges, next to the stable local count.
   - The 12-11 baseline estimate (characters ÷ 4) was close to the local count. For example, L6 was estimated at 1,290 and tiktoken counts 1,381 (−7%).
 
-## 4. Errors fixed by the redesign, and one found
+## 4. Errors fixed by the redesign, and one found while measuring (now fixed)
 
 | | Before | After | Test |
 | --- | --- | --- | --- |
 | **12-11 GPA comparison error**: the model wrote "Your GPA of 3.2/4.3 is below Adelaide's stated 4.5/7 requirement". 74.4% is above 64.3%, so the student meets it. | Not caught: Fact-check only checks that the numbers exist, not "above / below" | 1. Tiers and ✓ / ✗ are computed by rules (GPA as a share of each scale), so the board cannot make this mistake. 2. If Ask the advisor writes it, Feasibility compares every "meets / below / within budget" claim with the board's ✓ / ✗ and sends the draft back. | `tests/test_advisor.py::FeasibilityClaims::test_reproduces_and_blocks_the_1211_gpa_error` (English), `::test_same_error_in_chinese`; `tests/test_decision.py::Tiers::test_gpa_compared_as_share_of_scale` |
 | **Tier changes from run to run**: temperature 0.7 means the same profile can get a different tier | Possible | Tiers are rules: same profile → same board | `tests/test_decision.py::Order::test_same_input_same_board` |
 | **Budget basis differs by school**: only Edinburgh had a living-cost figure, so its cost looked 39% higher | Tuition + living where known | Tuition only for every program, in the board and in Feasibility; living cost is shown as reference only | `tests/test_decision.py::Tiers::test_budget_is_tuition_only`, `::SameBasisAsFeasibility` (44 program × student pairs) |
-| **Found while measuring: Guardrail false positive.** "Safety status does not guarantee admission." was read as an admission promise; the regex ignores "does not". | Affects the chat too (same `system2.guardrail`) | Not fixed in this step. It cost 1 extra call in 1 of 6 advisor clicks. | (to add) |
+| **Found while measuring: Guardrail false positive.** "Safety status does not guarantee admission." was read as an admission promise; the regex ignores "does not". | Affects the chat too (same `system2.guardrail`) | **Fixed after Step 6**: a promise only counts when nothing in the same clause negates it (does not / cannot / no / never / 不 / 無法 …). Real promises are still blocked, also when a negation sits in another clause. Before the fix it cost 1 extra call in 1 of 6 advisor clicks. | `tests/test_guardrail.py::NegatedGuarantee::test_caveat_found_while_measuring_passes`, `::NegatedGuarantee::test_other_negations_pass`, `::Promises::test_promises_are_blocked`, `::Promises::test_negation_in_another_clause_does_not_hide_a_promise` |
 
 ## 5. Limits
 
