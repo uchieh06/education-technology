@@ -18,16 +18,31 @@ def is_timeout(error):
 def chat(provider, model, key, temp, messages, system, mock=None):
     """messages: list of {"role": "user"|"assistant", "content": str}.
     mock: optional function giving the Mock provider's reply (used by System 2)."""
+    return chat_usage(provider, model, key, temp, messages, system, mock)[0]
+
+
+def _usage(input_tokens, output_tokens, note=None):
+    """Token counts as the API returned them; None (with a note) when it returned none.
+    Never an estimate."""
+    usage = {"input_tokens": input_tokens, "output_tokens": output_tokens}
+    if input_tokens is None and output_tokens is None:
+        usage["usage_note"] = note or "not returned by the API"
+    return usage
+
+
+def chat_usage(provider, model, key, temp, messages, system, mock=None):
+    """Like chat(), but returns (text, usage). usage = {"input_tokens", "output_tokens"}
+    from the API response, or None values plus "usage_note" when there are none."""
 
     if provider.startswith("Mock"):
         time.sleep(0.3)
         if mock:
-            return mock()
+            return mock(), _usage(None, None, "mock provider: no API call")
         return (
             "**[Mock response]** No API was called. Switch the provider in the sidebar "
             "to get real model output.\n\nLast message received:\n\n> "
             + messages[-1]["content"][:300].replace("\n", "\n> ")
-        )
+        ), _usage(None, None, "mock provider: no API call")
     if not key:
         raise ValueError("No API key. Paste one in the sidebar or set it in .env.")
 
@@ -48,7 +63,9 @@ def chat(provider, model, key, temp, messages, system, mock=None):
             if "temperature" not in str(e).lower():
                 raise
             resp = client.chat.completions.create(**args)
-        return resp.choices[0].message.content
+        u = getattr(resp, "usage", None)
+        return resp.choices[0].message.content, _usage(getattr(u, "prompt_tokens", None),
+                                                       getattr(u, "completion_tokens", None))
 
     if provider == "Anthropic (Claude)":
         import anthropic
@@ -61,7 +78,9 @@ def chat(provider, model, key, temp, messages, system, mock=None):
             system=system,
             messages=messages,
         )
-        return "".join(b.text for b in resp.content if getattr(b, "type", "") == "text")
+        u = getattr(resp, "usage", None)
+        return ("".join(b.text for b in resp.content if getattr(b, "type", "") == "text"),
+                _usage(getattr(u, "input_tokens", None), getattr(u, "output_tokens", None)))
 
     if provider == "Google (Gemini)":
         from google import genai
@@ -82,6 +101,7 @@ def chat(provider, model, key, temp, messages, system, mock=None):
                 system_instruction=system, temperature=temp
             ),
         )
-        return resp.text
+        u = getattr(resp, "usage_metadata", None)
+        return resp.text, _usage(getattr(u, "prompt_token_count", None), getattr(u, "candidates_token_count", None))
 
     raise ValueError(f"Unknown provider: {provider}")

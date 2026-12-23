@@ -6,3 +6,5 @@ data/profiles.json
 data/profiles.tmp
 data/conversations.json
 data/conversations.tmp
+data/advice_cache.json
+data/advice_cache.tmp

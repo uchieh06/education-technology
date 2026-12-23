@@ -32,6 +32,42 @@ STALE_DAYS = 30
 FX_TO_TWD = {"TWD": 1.0, "USD": 32.0, "GBP": 41.0, "AUD": 21.0, "EUR": 35.0}
 FX_AS_OF = "fixed table in config.py, set 2026-12-09"
 
+# ---- Departure board decision model (decision.py). Rules only, no LLM.
+# Safety:  every requirement stated and met, cost within budget (same rule as the Feasibility agent).
+# Target:  not Safety, and every academic gap (English, GPA) is small enough to close.
+#          A program that meets every academic requirement but is over budget, or whose
+#          IELTS / tuition is not stated, is Target too: cost never decides Target vs. Dream.
+# Dream:   at least one academic gap is bigger than the limits below.
+# IELTS: the student may be at most this many points below the requirement, for the overall
+# score AND for the lowest band (6.0 vs. 6.5 is closable, 6.0 vs. 7.0 is not).
+IELTS_CLOSABLE_GAP = 0.5
+# GPA: both GPAs are first turned into a share of their own scale (3.2/4.3 = 74.4%,
+# 4.5/7 = 64.3%). The student may be at most this many PERCENTAGE POINTS below:
+# 0.05 = 5 points, so 70% vs. a required 74% is closable (4 points). It is NOT a relative
+# 5% (that would be 74% x 0.95 = 70.3%).
+GPA_CLOSABLE_GAP_POINTS = 0.05
+
+# Version of the decision rules and the advice prompt. Part of every "Ask the advisor" cache key
+# (advisor.cache_key): add 1 by hand whenever a rule or the prompt changes, and old cached advice
+# is no longer used.
+RULES_VERSION = 1
+
+# ---- My plan (planner.py): steps counted back from each chosen program's deadline. No LLM.
+# weeks_before: how long before the deadline the step is due (None = today, to start right away).
+# A step that would fall before today is moved to today and marked "late". when: "always", or "ielts_gap" (only when the
+# student is below the IELTS overall or lowest-band requirement). {school}, {program},
+# {ielts_overall} and {ielts_min_band} are filled in from the program record.
+PLAN_RULES = [
+    {"weeks_before": None, "when": "ielts_gap",
+     "task": "Start IELTS preparation: aim for {ielts_overall} overall, no band below {ielts_min_band}"},
+    {"weeks_before": 8, "when": "ielts_gap",
+     "task": "Take IELTS again: {ielts_overall} overall, no band below {ielts_min_band}"},
+    {"weeks_before": 6, "when": "always", "task": "Draft your SOP for {school}"},
+    {"weeks_before": 4, "when": "always", "task": "Ask referees for recommendation letters ({school})"},
+    {"weeks_before": 2, "when": "always", "task": "Check requirements and fees on the official page ({school})"},
+    {"weeks_before": 1, "when": "always", "task": "Submit the application to {school}"},
+]
+
 # How a free-text field ("MS Data Science", "MBA") maps to the canonical
 # "field" values used in programs.json.
 FIELD_ALIASES = {

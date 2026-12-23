@@ -30,6 +30,7 @@ mcp = FastMCP("student_profile", log_level="WARNING")
 FIELDS = {  # allowed keys and their types
     "name": str, "background": str, "gpa": float, "gpa_scale": float, "ielts": float,
     "ielts_low": float, "field": str, "countries": str, "budget": int, "intake": str, "notes": str,
+    "plan": lambda ids: [str(i) for i in ids],  # program ids the student chose for "My plan"
 }
 
 

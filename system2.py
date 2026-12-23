@@ -37,6 +37,28 @@ OVERCLAIM = re.compile(
     r"you will (definitely|certainly) (be admitted|get in)|保證錄取|一定(會|能)錄取",
     re.I,
 )
+# A promise only counts when nothing in the same clause negates it: "does not guarantee
+# admission", "no one can guarantee", "不保證錄取", "無法保證" are caveats, not promises.
+NEGATION = re.compile(
+    r"\b(?:not|never|no|cannot|can['’]t|won['’]t|doesn['’]t|don['’]t|didn['’]t|isn['’]t|aren['’]t|"
+    r"without|neither|nor)\b|不|無法|沒有|沒辦法|並非|未必|難以",
+    re.I,
+)
+CLAUSE_END = re.compile(r"[.!?;,\n。！？；，、]|\bbut\b|\bhowever\b|但是?|不過|然而", re.I)
+
+
+def overclaims(text):
+    """Admission promises in text, ignoring negated ones ("does not guarantee admission")."""
+    found = []
+    for m in OVERCLAIM.finditer(text or ""):
+        before = text[:m.start()]
+        ends = list(CLAUSE_END.finditer(before))
+        clause = before[ends[-1].end():] if ends else before
+        if not NEGATION.search(clause[-60:]):
+            found.append(m.group(0))
+    return found
+
+
 WRITE_SOP = re.compile(
     r"\b(write|draft|rewrite|compose)\b.{0,40}\b(sop|statement of purpose|personal statement)\b|"
     r"(幫我|替我|請).{0,6}(寫|代寫|撰寫).{0,10}(sop|讀書計畫|自傳|動機信)",
@@ -139,9 +161,12 @@ def assess(program, profile, scholarships, today):
     living_twd = None
     if program.get("living_cost_amount") is not None and program.get("living_cost_currency"):
         living_twd = to_twd(program["living_cost_amount"], program["living_cost_currency"])
-    cost = (tuition_twd or 0) + (living_twd or 0)
+    # The budget is compared with TUITION ONLY, for every program (board, Feasibility, Fact-check
+    # and the advice all use this). Only some records have an official living-cost estimate, so
+    # adding it would make those programs look dearer than the rest; it is shown for reference.
+    cost = tuition_twd or 0
     budget = int(profile.get("budget") or 0)
-    basis = "tuition + living cost" if living_twd is not None else "tuition only (no official living-cost data)"
+    basis = "tuition only"
     rates = [rate_label(program["tuition_currency"])]
     if living_twd is not None and program["living_cost_currency"] != program["tuition_currency"]:
         rates.append(rate_label(program["living_cost_currency"]))
@@ -195,7 +220,8 @@ def build_context(candidates, scholarships):
     for p in candidates:
         sources.append(dict(title=f"{p['school']} — {p['program']}", url=p["official_url"],
                             last_verified=p["last_verified"], ref=p["id"], origin=p.get("origin", "demo")))
-        living = (f"living ≈ {p['living_cost_currency']} {p['living_cost_amount']:,}/yr"
+        living = (f"living ≈ {p['living_cost_currency']} {p['living_cost_amount']:,}/yr (official estimate, "
+                  "reference only, not part of the budget check)"
                   if p.get("living_cost_amount") is not None else "living cost: no official data")
         gpa = f"GPA {p['gpa_min']}/{p['gpa_scale']}" if p.get("gpa_min") is not None else "GPA: no official data"
         lines.append(
@@ -231,8 +257,8 @@ Rules:
   from CONTEXT; use null where CONTEXT says "not stated", and tell the student to check the official page. Every number in "answer" must come from CONTEXT, the profile, or a plain conversion with
   the exchange rates given. Cite every fact with its source number, e.g. [2].
 - Tiers: Safety = the IELTS overall AND lowest-band requirements are STATED in CONTEXT and the student
-  meets them, the student meets the GPA requirement when one is stated, and tuition plus living cost (when
-  known) is within budget WITHOUT counting scholarships. If an IELTS requirement or the tuition is "not
+  meets them, the student meets the GPA requirement when one is stated, and the TUITION alone is within
+  budget WITHOUT counting scholarships (a living-cost estimate is reference only and never decides a tier). If an IELTS requirement or the tuition is "not
   stated", the highest allowed tier is Target; say why ("IELTS requirement not stated") and never say such
   a program fits the budget unless its cost is stated. A cost after a scholarship may
   only be mentioned as "if awarded" and never decides a tier. Target = at most one gap.
@@ -518,7 +544,7 @@ def guardrail(question, draft):
     if sop_text and INJECTION.search(sop_text):
         notes.append("The attached SOP contains instruction-like text; it was treated as data only.")
     problems = []
-    if OVERCLAIM.search(draft["answer"]):
+    if overclaims(draft["answer"]):
         problems.append("The answer promises admission, which no advisor can guarantee.")
     if WRITE_SOP.search(user_text) and _first_person_essay(draft["answer"]):
         problems.append("The answer ghost-writes a full SOP; give feedback or an outline instead.")

@@ -112,11 +112,13 @@ def search_terms(question, profile):
     field = next((a for aliases in config.FIELD_ALIASES.values() for a in aliases if _in_text(a, q)), None)
     if field is None:
         field = profile.get("field") or None
+        if field and field.strip().lower() in ("any", "any program", "all", "open"):
+            field = None  # "Any" means every field, not a field called "any"
     return countries, field
 
 
 # ---------------------------------------------------------------- public API
-async def _gather(user_id, question, fallback_profile, say):
+async def _gather(user_id, question, fallback_profile, say, limit=8):
     c = _Client()
     try:
         say("Starting MCP servers over stdio (student_profile, date_tool, program_db)…")
@@ -134,7 +136,7 @@ async def _gather(user_id, question, fallback_profile, say):
         for country in countries or [None]:
             for p in await c.tool("program_db", "search_programs", country=country, field=field):
                 found.setdefault(p["id"], p)
-        candidates = list(found.values())[:8]
+        candidates = list(found.values())[:limit]  # the LLM context holds 8; the board shows all
         dated = [p for p in candidates if p.get("deadline")]
         if dated:
             say(f"Counting days to {len(dated)} deadline(s) (date_tool)…")
@@ -148,10 +150,36 @@ async def _gather(user_id, question, fallback_profile, say):
                 field=field, candidates=candidates, all_programs=all_programs, data_info=info, trace=c.trace)
 
 
-def gather(user_id, question, fallback_profile, progress=None):
+def gather(user_id, question, fallback_profile, progress=None, limit=8):
     """Everything System 2 needs for one question, fetched over MCP.
-    progress(text): optional callback for live status lines."""
-    return _run(_gather(user_id, question, fallback_profile, progress or (lambda _text: None)))
+    progress(text): optional callback for live status lines. limit: most candidates (None = all)."""
+    return _run(_gather(user_id, question, fallback_profile, progress or (lambda _text: None), limit))
+
+
+async def _match_inputs(profile):
+    """MCP calls for the departure board: today, the programs that fit the profile's
+    countries and field, and the days left to each deadline. No LLM."""
+    c = _Client()
+    try:
+        await c.open("date_tool", "program_db")
+        today = await c.tool("date_tool", "today")
+        countries, field = search_terms("", profile)
+        found = {}
+        for country in countries or [None]:
+            for p in await c.tool("program_db", "search_programs", country=country, field=field):
+                found.setdefault(p["id"], p)
+        programs, matched = list(found.values()), bool(found)
+        if not matched:  # nothing fits: list every program instead of an empty board
+            programs = await c.resource("program_db", "programs://all")
+        for p in programs:  # a deadline that is not stated yet has no countdown
+            p["days_left"] = await c.tool("date_tool", "days_until", date=p["deadline"]) if p.get("deadline") else None
+    finally:
+        await c.close()
+    return dict(today=today, countries=countries, field=field, programs=programs, matched=matched, trace=c.trace)
+
+
+def match_inputs(profile):
+    return _run(_match_inputs(profile))
 
 
 async def _profile_call(tool, **args):
