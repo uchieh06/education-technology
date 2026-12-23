@@ -20,6 +20,7 @@ import streamlit as st
 
 import config
 import coordinator
+import decision
 import llm
 import system2
 
@@ -184,7 +185,7 @@ S1_MEMORY = 6  # the System 1 baseline always used a 6-message window
 CITY_CODE = {"London": "LON", "Manchester": "MAN", "Leeds": "LBA", "Sydney": "SYD", "Adelaide": "ADL",
              "Chicago": "CHI", "San Diego": "SAN", "Wichita": "ICT", "Pittsburgh": "PIT", "Utrecht": "AMS"}
 CURRENCY = {"GBP": "£", "USD": "US$", "AUD": "A$", "EUR": "€", "TWD": "NT$"}
-GATE = {"Dream": "#6B4FA0", "Target": "#2F5DA8", "Safety": "#2E7D4F"}
+GATE = {"Dream": "#6B4FA0", "Target": "#2F5DA8", "Safety": "#2E7D4F", "Departed": "#6B6B72"}
 STAMP = {  # agent -> (word when it passes, ink colour, rotation)
     "Fact-check": ("FACT-CHECKED", "#2F5DA8", "-6deg"),
     "Feasibility": ("FEASIBLE", "#2E7D4F", "3deg"),
@@ -307,6 +308,12 @@ h1, h2, h3 {font-family: var(--serif) !important; font-weight: 400 !important; l
 .warnline {font-family: var(--mono); font-size: .7rem; color: var(--red); letter-spacing: .08em;}
 .st-key-topbar {border-bottom: 1px dashed var(--rule); margin-bottom: 10px;}
 .st-key-topbar label p {font-family: var(--mono); font-size: .72rem; letter-spacing: .1em; text-transform: uppercase;}
+.st-key-topbar [data-testid="stButtonGroup"] {justify-content: flex-end;}
+@media (max-width: 640px) {  /* phone: the view switch gets its own full-width row */
+  .st-key-topbar [data-testid="stHorizontalBlock"] {flex-wrap: wrap !important;}
+  .st-key-topbar [data-testid="stColumn"] {width: 100% !important; flex: 1 1 100% !important; min-width: 100% !important;}
+  .st-key-topbar [data-testid="stButtonGroup"] {justify-content: flex-start;}
+}
 
 /* ---------- empty state: destination tickets */
 .hero h1 {font-size: 3.4rem; line-height: 1.02; margin: 18px 0 6px; padding: 0; color: var(--ink);}
@@ -471,6 +478,79 @@ h1, h2, h3 {font-family: var(--serif) !important; font-weight: 400 !important; l
 .boarding .bar {height: 8px; margin-top: 5px; background: #EFE8DA; border-radius: 2px; overflow: hidden;}
 .boarding .bar span {display:block; height: 100%; background: var(--airmail);}
 .empty-itin {font-size: .8rem; color: var(--muted);}
+
+/* ---------- departure board */
+.fb-for {font-size:.86rem; color:var(--muted);} .fb-for b {color:var(--ink); font-weight:600;}
+.fb-top {display:flex; justify-content:space-between; align-items:flex-end; gap:12px; background:#12161F; color:#F5C542;
+  border-radius:8px 8px 0 0; padding:18px 22px 12px; box-shadow: var(--lift); font-family: var(--mono); margin-top:4px;}
+.fb-title .flap i {font-size:1.3rem; padding:4px 6px;}
+.fb-sub {display:block; margin-top:10px; font-family:'Inter','Noto Sans TC',sans-serif; font-size:.84rem; color:#C9CFDB;}
+.fb-clock {font-size:.72rem; letter-spacing:.16em; color:#9AA3B5; white-space:nowrap;}
+.fb-cols, .fb-row {display:grid; grid-template-columns: minmax(0,1fr) 128px 96px 64px 220px 56px; gap:16px; align-items:center;}
+.fb-cols {background:#12161F; color:#8A93A6; font-family: var(--mono); font-size:.62rem; letter-spacing:.16em;
+  padding:8px 22px; border-bottom:1px solid #2A3140;}
+.fb-cols span[title] {cursor:help;}
+.fb-sec {display:flex; align-items:center; gap:12px; background:#0E1219; color:#C9CFDB; padding:12px 22px 8px;
+  font-size:.84rem; border-bottom:1px solid #222937;}
+.fb-sec small {margin-left:auto; font-family:var(--mono); font-size:.62rem; letter-spacing:.14em; color:#7D869A; text-transform:uppercase;}
+.fb-row {background:#12161F; color:#E9ECF2; padding:12px 22px; border-bottom:1px solid #222937; transition: background .15s;}
+[class*="st-key-flight_"] {position:relative; gap:0 !important;}
+[class*="st-key-flight_"]:hover .fb-row {background:#1C2433;}
+[class*="st-key-flight_"]:hover .fb-view {color:#F5C542;}
+[class*="st-key-flight_"] [data-testid="stElementContainer"]:has([data-testid="stButton"]) {position:absolute; inset:0; z-index:2;}
+[class*="st-key-flight_"] [data-testid="stButton"], [class*="st-key-flight_"] [data-testid="stButton"] button {width:100%; height:100%; opacity:0; cursor:pointer;}
+[data-testid="stVerticalBlock"]:has(> [data-testid="stLayoutWrapper"] > [class*="st-key-flight_"]) {gap:0;}
+[data-testid="stVerticalBlock"]:has(> [data-testid="stLayoutWrapper"] > [class*="st-key-flight_"]) > [data-testid="stElementContainer"] {margin:0;}
+.fb-dest {font-family:'Inter','Noto Sans TC',sans-serif; font-size:.98rem; font-weight:600; color:#FFFFFF; min-width:0;}
+.fb-dest small, .fb-gate small {display:block; font-weight:400; font-size:.78rem; color:#9AA3B5; white-space:nowrap;
+  overflow:hidden; text-overflow:ellipsis; margin-top:3px;}
+.fb-gate {font-family:var(--mono); font-size:.8rem; letter-spacing:.06em;}
+.fb-gate small {font-family:'Inter','Noto Sans TC',sans-serif; letter-spacing:0;}
+.fb-fit {font-family:var(--mono); font-size:1.05rem; color:#F5C542;} .fb-fit small {font-size:.62rem; color:#7D869A;}
+.fb-rem {font-size:.84rem; color:#E9ECF2; line-height:1.35;}
+.fb-view {font-family:var(--mono); font-size:.68rem; letter-spacing:.1em; color:#7D869A; text-align:right; white-space:nowrap;}
+.pill {display:inline-block; font-family:var(--mono); font-size:.66rem; font-weight:600; letter-spacing:.12em; padding:3px 8px; border-radius:3px; color:#fff;}
+.pill.t-safety {background:#2E7D4F;} .pill.t-target {background:#2F5DA8;} .pill.t-dream {background:#6B4FA0;} .pill.t-departed {background:#4A5160;}
+.t-departed .fb-dest, .t-departed .fb-rem {color:#7D869A;}
+.flap {display:inline-flex; gap:2px;}
+.flap i {font-style:normal; position:relative; display:inline-block; min-width:.9em; text-align:center; background:#232A38;
+  border-radius:2px; padding:2px 3px; line-height:1.25; color:inherit; animation: flap .55s cubic-bezier(.3,1.4,.6,1) both;}
+.flap i::after {content:""; position:absolute; left:0; right:0; top:50%; height:1px; background:rgba(0,0,0,.55);}
+.flap i:nth-child(2n) {animation-delay:.06s} .flap i:nth-child(3n) {animation-delay:.12s} .flap i:nth-child(5n) {animation-delay:.18s}
+@keyframes flap {0% {transform: rotateX(90deg); opacity:.2} 100% {transform: rotateX(0); opacity:1}}
+.fb-foot {display:flex; justify-content:space-between; gap:12px; flex-wrap:wrap; background:#12161F; color:#7D869A;
+  border-radius:0 0 8px 8px; padding:10px 22px; font-family: var(--mono); font-size:.6rem; letter-spacing:.16em; margin-bottom:14px;}
+/* check-in form */
+.ci-hero {padding-top: 8px;}
+.ci-hero p {font-family:'Inter','Noto Sans TC',sans-serif !important; text-transform:none !important; letter-spacing:0 !important;
+  color:var(--muted) !important; font-size:1rem !important; max-width:640px;}
+@media (max-width: 640px) {
+  .st-key-boardfor [data-testid="stHorizontalBlock"] {flex-wrap: wrap !important;}
+  .st-key-boardfor [data-testid="stColumn"] {width:100% !important; flex:1 1 100% !important; min-width:100% !important;}
+}
+.st-key-checkin {background:#fff; border-radius:6px; box-shadow:var(--lift); padding:18px 22px 20px 30px; max-width:760px; position:relative; overflow:hidden;}
+.st-key-checkin::before {content:""; position:absolute; left:0; top:0; bottom:0; width:8px; background:var(--airmail);}
+.ci-top {display:flex; justify-content:space-between; font-family:var(--mono); font-size:.64rem; letter-spacing:.16em; color:var(--muted);}
+/* details dialog */
+.fit {background:#fff; border:1px solid var(--rule); border-radius:6px; padding:14px 16px; margin-top:6px;}
+.fit-h, .brief-h {font-family: var(--mono); font-size:.68rem; letter-spacing:.16em; color:var(--navy); font-weight:600;}
+.brief-h small {font-weight:400; color:var(--muted); letter-spacing:.04em;}
+.fit-rule {font-size:.95rem; margin:6px 0 12px; color:var(--ink);}
+.fit-sub {font-size:.8rem; color:var(--muted); margin-bottom:4px;}
+.fit-row {display:grid; grid-template-columns: 80px 1fr 60px; gap:10px; align-items:center; font-size:.78rem; color:var(--muted); margin:4px 0;}
+.fit-bar {height:6px; background:#EEE7D8; border-radius:3px; overflow:hidden;}
+.fit-bar b {display:block; height:100%; background:var(--blue);}
+.fit-note {font-size:.76rem; color:var(--muted); margin-top:10px;}
+.brief {background:var(--sheet); border-left:4px solid var(--gold); padding:12px 16px; border-radius:4px; font-size:.92rem; line-height:1.6;}
+@media (max-width: 900px) {  /* phone / narrow: school + status on top, what's missing and deadline below */
+  .fb-cols {display:none;}
+  .fb-row {grid-template-columns: minmax(0,1fr) auto; grid-template-areas: "dest status" "rem rem" "gate gate"; row-gap:6px; column-gap:10px;}
+  .fb-dest {grid-area:dest;} .fb-status {grid-area:status; align-self:start;} .fb-rem {grid-area:rem;}
+  .fb-gate {grid-area:gate; font-size:.72rem;} .fb-gate small {display:inline; margin-left:6px;}
+  .fb-fit, .fb-view {display:none;}
+  .fb-top {flex-direction:column; align-items:flex-start;}
+  .fb-sec small {display:none;}
+}
 
 /* ---------- compare */
 .lane {display:inline-block; font-family: var(--mono); font-size: .64rem; font-weight: 600; letter-spacing: .2em; padding: 3px 8px; border-radius: 3px; margin-bottom: 6px;}
@@ -1065,6 +1145,8 @@ def log_dialog():
 # ---------------------------------------------------------------- sidebar = passport
 init_state()
 ss.setdefault("compare", False)
+ss.setdefault("view", "Chat" if st.query_params.get("c") else "Departure board")  # a chat link opens the chat
+ss.setdefault("briefing_asks", 0)
 ss.setdefault("conv_id", uuid.uuid4().hex[:10])  # replaced by ?c= when a saved chat is reopened
 keep_state()
 open_profile_store()
@@ -1183,8 +1265,14 @@ with st.container(key="topbar"):
             f'<div class="topline"><span class="docstamp">System 2 · Verified mode</span>'
             f'<span class="tdate"><small>DATE</small>{ticket_date(TODAY)}</span>{demo_html(programs_are_demo())}{warn}</div>'
         )
-    top_r.toggle("Compare with System 1", key="compare",
-                 help="Also answer with the old System 1 path (single prompt, no date, 6-message memory).")
+    with top_r:
+        if ss.get("next_view"):
+            ss.view = ss.pop("next_view")
+        st.segmented_control("View", ["Departure board", "Chat"], key="view", label_visibility="collapsed",
+                             required=True)
+        if ss.view == "Chat":
+            st.toggle("Compare with System 1", key="compare",
+                      help="Also answer with the old System 1 path (single prompt, no date, 6-message memory).")
 
 
 # ---------------------------------------------------------------- my plan = itinerary
@@ -1223,6 +1311,219 @@ def plan_panel():
         f'<div class="itin-h">My plan</div><div class="itin-sub">ITINERARY · TPE → ABROAD {demo_html(any_demo)}</div>'
         f'<ol class="tl">{"".join(stops)}</ol>{empty}{progress}'
     )
+
+
+
+# ---------------------------------------------------------------- departure board (decision model)
+LANGS = {"中文": "Traditional Chinese (繁體中文)", "English": "English"}
+CHECK_IN = ["gpa", "gpa_scale", "ielts", "ielts_low", "field", "countries", "budget"]
+
+
+def checked_in():
+    """The student has told us something about themselves (or loaded a test profile)."""
+    return bool((ss.f_field or "").strip() or (ss.f_countries or "").strip() or (ss.f_background or "").strip())
+
+
+def open_check_in():
+    """on_click: show the check-in form filled with the current profile."""
+    for k in CHECK_IN:
+        ss[f"ci_{k}"] = ss[f"f_{k}"]
+    ss.editing = True
+
+
+def finish_check_in():
+    """on_click of the form: copy the answers into the profile (saved over MCP on the next run)."""
+    if not (ss.ci_field or "").strip() and not (ss.ci_countries or "").strip():
+        ss.ci_countries = "Any"  # nothing chosen: show every program
+    if any(ss[f"ci_{k}"] != ss[f"f_{k}"] for k in CHECK_IN):
+        ss.preset = "Custom"
+    for k in CHECK_IN:
+        ss[f"f_{k}"] = ss[f"ci_{k}"]
+    ss.editing = False
+
+
+def check_in():
+    editing = ss.get("editing")
+    for k in CHECK_IN:
+        ss.setdefault(f"ci_{k}", ss[f"f_{k}"])
+    st.html('<div class="hero ci-hero"><h1>' + ("Edit your details" if editing else "Where would you like to study next?")
+            + "</h1><p>Fill in your scores once. The board then lists every program in our database "
+              "and shows how close you are to each one.</p></div>")
+    with st.container(key="checkin"), st.form("checkin_form", border=False):
+        st.html('<div class="ci-top"><span>CHECK-IN · STEP 1 OF 1</span><span>TPE → ?</span></div>')
+        a, b = st.columns(2)
+        a.number_input("GPA", 0.0, 5.0, step=0.1, key="ci_gpa")
+        b.number_input("GPA scale (e.g. 4.3)", 1.0, 5.0, step=0.1, key="ci_gpa_scale")
+        a, b = st.columns(2)
+        a.number_input("IELTS overall", 0.0, 9.0, step=0.5, key="ci_ielts")
+        b.number_input("IELTS lowest band", 0.0, 9.0, step=0.5, key="ci_ielts_low")
+        a, b = st.columns(2)
+        a.text_input("Program you want", key="ci_field", placeholder="e.g. MS Data Science, MBA")
+        b.text_input("Countries", key="ci_countries", placeholder="e.g. UK, Australia (or Any)")
+        st.number_input("Budget per year in TWD (tuition + living)", 0, 10_000_000, step=50_000, key="ci_budget")
+        a, b = st.columns([1, 1] if editing else [1, 0.001])
+        a.form_submit_button("Show my board  →", type="primary", on_click=finish_check_in, width="stretch")
+        if editing:
+            b.form_submit_button("Cancel", on_click=lambda: ss.update(editing=False), width="stretch")
+    st.caption("No scores yet? Load a test profile in the sidebar to try the board.")
+
+
+def board_rows():
+    """The programs for this profile with their decisions. The MCP search runs again only
+    when the profile changes; the decisions are rules, so they cost nothing."""
+    key = json.dumps(profile(), sort_keys=True, default=str)
+    if ss.get("board_key") != key:
+        with st.spinner("Updating your board…"):
+            ctx = coordinator.gather(ss.uid, "", profile(), limit=None)
+        programs = ctx["candidates"] or ctx["all_programs"]
+        ss.board_all = not ctx["candidates"]
+        ss.board_ctx = ctx
+        ss.board_programs = {p["id"]: p for p in programs}
+        ss.board_key = key
+    ctx = ss.board_ctx
+    return decision.board(list(ss.board_programs.values()), ctx["profile"], coordinator.load_scholarships(),
+                          date.fromisoformat(ctx["today"]))
+
+
+def flaps(text, cls=""):
+    """Letters on split-flap tiles, like an airport departure board."""
+    return f'<span class="flap {cls}">' + "".join(f"<i>{esc(c) if c != ' ' else '&nbsp;'}</i>" for c in text) + "</span>"
+
+
+@st.cache_data(show_spinner=False, max_entries=256)
+def captain_briefing(provider, model, temperature, lang, today_iso, program_json, profile_json):
+    """One LLM call per (program, profile, language, model), shared by every user with the
+    same inputs. A failed call raises, so it is never cached."""
+    program, prof, today = json.loads(program_json), json.loads(profile_json), date.fromisoformat(today_iso)
+    schol = coordinator.load_scholarships()
+    d = decision.decide(program, prof, schol, today)
+    e = run_and_log("Briefing", [{"role": "user", "content": f"Explain the decision for {program['school']}, "
+                                  f"{program['program']}."}],
+                    system=decision.briefing_prompt(program, prof, d, today, lang),
+                    mock=lambda: decision.mock_briefing(program, d), label="AI explanation")
+    if e is None:
+        raise RuntimeError("The model did not answer.")
+    text = e["output"].strip()
+    return {"text": text, "problems": decision.check_briefing(text, program, prof, schol, d, today)}
+
+
+@st.dialog("Program details", width="large")
+def boarding_pass(pid):
+    program = ss.board_programs[pid]
+    ctx = ss.board_ctx
+    d = decision.decide(program, ctx["profile"], coordinator.load_scholarships(), date.fromisoformat(ctx["today"]))
+    card = {**program, **d, "tier_given": d["tier"], "why": "", "url": program["official_url"],  # why: shown below
+            "city": system2.city_name(program), "currency": program["tuition_currency"],
+            "tuition": program["tuition_amount"]}
+    program_card(card, "board")
+    names = {"English": "English", "Academic": "Grades", "Budget": "Budget", "Time": "Time left"}
+    bars = "".join(
+        f'<div class="fit-row"><span>{names[k]}</span><span class="fit-bar"><b style="width:{v * 100:.0f}%"></b></span>'
+        f'<span>{v * decision.WEIGHTS[k]:.0f} / {decision.WEIGHTS[k]}</span></div>'
+        for k, v in d["parts"].items())
+    st.html(f'<div class="fit"><div class="fit-h">WHY {d["tier"].upper()}?</div>'
+            f'<div class="fit-rule">{esc(decision.why(d))}</div>'
+            f'<div class="fit-sub">Fit score {d["fit"]} / 100: how well you match</div>{bars}'
+            f'<div class="fit-note">Worked out by fixed rules from the official data and your scores '
+            f'(rule {d["rule"]} of the decision model). No AI was used.</div></div>')
+    st.html('<div class="brief-h">EXPLAIN IN PLAIN WORDS <small>· AI, 1 call the first time, saved after that</small></div>')
+    left, right = st.columns([1, 2.2], vertical_alignment="center")
+    lang = left.segmented_control("Language", list(LANGS), default="English", key=f"blang_{pid}",
+                                  label_visibility="collapsed") or "English"
+    asked = ss.get(f"brief_{pid}_{lang}")
+    if not asked and right.button("Explain this result", icon=":material/chat_bubble:", key=f"brief_btn_{pid}_{lang}"):
+        ss[f"brief_{pid}_{lang}"] = asked = True
+        ss.briefing_asks += 1
+    if asked:
+        before = len(ss.log)
+        try:
+            with st.spinner("Writing the explanation…"):
+                b = captain_briefing(ss.provider, ss.model, ss.temperature, LANGS[lang], ctx["today"],
+                                     json.dumps(program, sort_keys=True, default=str),
+                                     json.dumps(ctx["profile"], sort_keys=True, default=str))
+        except Exception as e:  # not cached: the next click tries again
+            ss[f"brief_{pid}_{lang}"] = False
+            st.error(f"No explanation: {e}")
+            return
+        cached = len(ss.log) == before
+        st.html(f'<div class="brief">{md(b["text"])}</div>')
+        if b["problems"]:
+            st.html('<div class="bp-fail"><span class="redstamp">CHECK FAILED</span><ul>'
+                    + "".join(f"<li>{esc(x)}</li>" for x in b["problems"]) + "</ul></div>")
+        st.caption(("Saved explanation: no AI call. " if cached else "1 AI call. ")
+                   + ("Checked: numbers match the official data, no promises, same status as above."
+                      if not b["problems"] else "The status above stays as it is; only the wording failed a check."))
+    if st.button("Ask a follow-up question in chat", icon=":material/forum:", key=f"ask_{pid}"):
+        ss.next_view = "Chat"  # applied before the view switch is drawn (a widget key can't change after)
+        queue(f"Tell me about {program['program']} at {program['school']}.")
+        st.rerun()
+
+
+def board_area():
+    if not checked_in() or ss.get("editing"):
+        check_in()
+        return
+    try:
+        rows = board_rows()
+    except Exception as e:
+        st.error(f"The board could not reach the program database (MCP): {e}")
+        return
+    ctx, pr = ss.board_ctx, ss.board_ctx["profile"]
+    left, right = st.container(key="boardfor").columns([4, 1], vertical_alignment="center")
+    left.html(f'<div class="fb-for">Showing programs for <b>GPA {pr.get("gpa")}/{pr.get("gpa_scale")}</b> · '
+              f'<b>IELTS {pr.get("ielts")}</b> (lowest band {pr.get("ielts_low")}) · '
+              f'<b>NT${int(pr.get("budget") or 0):,}</b>/yr · {esc(pr.get("field") or "any program")} · '
+              f'{esc(pr.get("countries") or "any country")}</div>')
+    right.button("Edit my details", icon=":material/edit:", on_click=open_check_in, width="stretch")
+    st.html(f'<div class="fb-top"><div><span class="fb-title">{flaps("DEPARTURES")}</span>'
+            '<span class="fb-sub">Click a program to see the details and what to do next.</span></div>'
+            f'<span class="fb-clock">TODAY {ticket_date(TODAY)}</span></div>'
+            '<div class="fb-cols"><span>PROGRAM</span><span>DEADLINE</span><span>STATUS</span>'
+            '<span title="How well you match, 0-100: English, grades, budget, time left">FIT ⓘ</span>'
+            "<span>WHAT'S MISSING</span><span></span></div>")
+    if ss.board_all:
+        st.info("No program in our database matches your program and countries, so every program is listed.")
+    tier = None
+    for p, d in rows:
+        if d["tier"] != tier:
+            tier = d["tier"]
+            count = sum(1 for _, x in rows if x["tier"] == tier)
+            st.html(f'<div class="fb-sec"><span class="pill t-{tier.lower()}">{tier.upper()}</span>'
+                    f'<span>{esc(decision.TIER_HELP[tier])}</span><small>{count} program{"s" if count > 1 else ""}</small></div>')
+        if p.get("deadline"):
+            days = d["days_left"]
+            left_txt = "closed" if days < 0 else "today" if days == 0 else f"in {days} days"
+            gate = f'{ticket_date(p["deadline"])}<small>{left_txt}</small>'
+        else:
+            gate = 'Not published<small>check the official page</small>'
+        with st.container(key=f"flight_{p['id']}"):
+            st.html(
+                f'<div class="fb-row t-{d["tier"].lower()}">'
+                f'<span class="fb-dest">{esc(p["school"])}<small>{esc(p["program"])} · {esc(system2.city_name(p))}, {esc(p["country"])}</small></span>'
+                f'<span class="fb-gate">{gate}</span>'
+                f'<span class="fb-status"><span class="pill t-{d["tier"].lower()}">{d["tier"].upper()}</span></span>'
+                f'<span class="fb-fit">{d["fit"]}<small>/100</small></span>'
+                f'<span class="fb-rem">{esc(d["remark"])}</span>'
+                '<span class="fb-view">View →</span></div>')
+            if st.button(f"Open details: {p['school']}", key=f"open_{p['id']}"):
+                boarding_pass(p["id"])
+    calls = sum(1 for e in ss.log if e["mode"] == "Briefing")
+    st.html(f'<div class="fb-foot"><span>THIS BOARD USED 0 AI CALLS</span><span>EXPLANATIONS: {calls} AI CALL'
+            f'{"" if calls == 1 else "S"}</span><span>{"DEMO DATA" if programs_are_demo() else "OFFICIAL DATA · HUMAN-CHECKED"}</span></div>')
+    with st.expander("How is the status decided?"):
+        st.markdown(
+            "By fixed rules, not AI: the same scores always give the same board.\n\n"
+            "| Rule | When | Status |\n| --- | --- | --- |\n"
+            + "\n".join(f"| {r} | {t} | {s} |" for (r, t), s in zip(decision.RULES.items(),
+                                                                     ["Departed", "Safety", "Target", "Target", "Dream"]))
+            + "\n\nThree requirements are checked: **English** (IELTS overall and lowest band together), **GPA** "
+            "(compared as a share of each scale), and **cost** (tuition + living cost vs. your budget; scholarships "
+            "never count). A gap *can be closed* when IELTS is at most 0.5 short, GPA at most 5% of the scale below, "
+            "or the cost at most 20% over budget.\n\n"
+            "**Fit score** (orders programs within a status): "
+            + ", ".join(f"{n} {decision.WEIGHTS[k]}" for k, n in
+                        {"English": "English", "Academic": "grades", "Budget": "budget", "Time": "time left"}.items())
+            + " points. Each part counts half when you just meet it or the official page does not say.")
 
 
 # ---------------------------------------------------------------- chat
@@ -1277,6 +1578,9 @@ def chat_area():
 
 empty_state = not ss.chat and not ss.pending
 def page_layout():
+    if ss.view == "Departure board":
+        board_area()
+        return None
     if ss.compare:  # full width for the two answers side by side
         return chat_area()
     main, side = st.columns([2.7, 1], gap="large")
@@ -1288,7 +1592,7 @@ def page_layout():
 
 
 sent = page_layout()
-if not empty_state:
+if not empty_state and ss.view == "Chat":
     sent = message_box("bottom")  # pinned to the bottom once the conversation has started
 if sent:
     text = sent if isinstance(sent, str) else (sent.text or "")

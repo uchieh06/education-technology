@@ -116,7 +116,7 @@ def search_terms(question, profile):
 
 
 # ---------------------------------------------------------------- public API
-async def _gather(user_id, question, fallback_profile, say):
+async def _gather(user_id, question, fallback_profile, say, limit=8):
     c = _Client()
     try:
         say("Starting MCP servers over stdio (student_profile, date_tool, program_db)…")
@@ -134,7 +134,7 @@ async def _gather(user_id, question, fallback_profile, say):
         for country in countries or [None]:
             for p in await c.tool("program_db", "search_programs", country=country, field=field):
                 found.setdefault(p["id"], p)
-        candidates = list(found.values())[:8]
+        candidates = list(found.values())[:limit]  # the LLM context holds 8; the board shows all
         dated = [p for p in candidates if p.get("deadline")]
         if dated:
             say(f"Counting days to {len(dated)} deadline(s) (date_tool)…")
@@ -148,10 +148,10 @@ async def _gather(user_id, question, fallback_profile, say):
                 field=field, candidates=candidates, all_programs=all_programs, data_info=info, trace=c.trace)
 
 
-def gather(user_id, question, fallback_profile, progress=None):
+def gather(user_id, question, fallback_profile, progress=None, limit=8):
     """Everything System 2 needs for one question, fetched over MCP.
-    progress(text): optional callback for live status lines."""
-    return _run(_gather(user_id, question, fallback_profile, progress or (lambda _text: None)))
+    progress(text): optional callback for live status lines. limit: most candidates (None = all)."""
+    return _run(_gather(user_id, question, fallback_profile, progress or (lambda _text: None), limit))
 
 
 async def _profile_call(tool, **args):
