@@ -22,6 +22,7 @@ import config
 import advisor
 import coordinator
 import decision
+import planner
 import llm
 import system2
 
@@ -472,6 +473,10 @@ h1, h2, h3 {font-family: var(--serif) !important; font-weight: 400 !important; l
 .tl li::before {content:""; position:absolute; left:-25px; top:3px; width:10px; height:10px; border-radius:50%; background:#fff; border:2px solid var(--blue);}
 .tl li.today::before {background: var(--red); border-color: var(--red);}
 .tl li.deadline::before {border-color: var(--red);}
+.tl .late {display:block; font-family: var(--mono); font-size: .6rem; letter-spacing: .1em; color: var(--red);}
+.inplan {font-family: var(--mono); font-size: .58rem; letter-spacing: .1em; color: #F5C542; margin-left: 8px; font-weight: 600;}
+.st-key-myplan {background:#fff; border-radius:6px; box-shadow:var(--lift); padding:18px 22px; margin-top:6px; position:relative; overflow:hidden;}
+.st-key-myplan::before {content:""; position:absolute; left:0; right:0; top:0; height:5px; background:var(--airmail);}
 .tl .d {display:block; font-family: var(--mono); font-size: .7rem; font-weight: 600; letter-spacing: .12em; color: var(--ink);}
 .tl li.today .d {color: var(--red);}
 .tl .t {display:block; font-size: .8rem; color: var(--ink);}
@@ -670,6 +675,7 @@ def open_profile_store():
         for k in STORE_KEYS:
             if saved.get(k) is not None:
                 ss[f"f_{k}"] = saved[k]
+        ss.plan_ids = list(saved.get("plan") or [])  # "My plan" choices, kept by the Student Profile server
         ss.saved_profile, ss.profile_saved = profile(), True
     conv = st.query_params.get("c")
     try:
@@ -1168,6 +1174,7 @@ init_state()
 ss.setdefault("compare", False)
 # The old chat stays for comparison, behind Developer tools → Legacy chat (a chat link turns it on)
 ss.setdefault("legacy_chat", bool(st.query_params.get("c")))
+ss.setdefault("plan_ids", [])
 ss.setdefault("conv_id", uuid.uuid4().hex[:10])  # replaced by ?c= when a saved chat is reopened
 keep_state()
 open_profile_store()
@@ -1428,7 +1435,59 @@ def boarding_pass(pid):
             f'<div class="fit-sub">Status {esc(d["status"])}: {esc(d["status_detail"])}</div>'
             f'<div class="fit-note">Worked out by fixed rules from the official data and your scores '
             f'(rule {d["rule"]} of the decision model). No AI was used.</div></div>')
+    in_plan = pid in ss.plan_ids
+    if d["status"] == "CLOSED":
+        st.caption("The deadline has passed, so this program can't go into My plan.")
+    elif st.button("Remove from my plan" if in_plan else "Add to my plan",
+                   icon=":material/event_busy:" if in_plan else ":material/event_available:", key=f"plan_{pid}"):
+        set_plan([i for i in ss.plan_ids if i != pid] if in_plan else ss.plan_ids + [pid])
+        st.rerun()  # close the dialog; the board and My plan show the change
     advisor_panel(program, d, ctx["profile"], schol, today)
+
+
+def set_plan(ids):
+    """Keep the My plan choices in the session and in the Student Profile store (MCP)."""
+    ss.plan_ids = ids
+    try:
+        coordinator.save_profile(ss.uid, {"plan": ids})
+    except Exception as e:  # the plan still works for this session
+        st.toast(f"My plan could not be saved: {e}", icon=":material/error:")
+
+
+def plan_section(rows):
+    """My plan: steps counted back from each chosen program's deadline (planner.py, no LLM)."""
+    on_board = {d["id"]: d for d in rows}
+    chosen = [on_board[i] for i in ss.plan_ids if i in on_board]
+    missing = [i for i in ss.plan_ids if i not in on_board]
+    plan = planner.build(chosen, ss.board_programs, date.fromisoformat(ss.board_ctx["today"]))
+    today = date.fromisoformat(ss.board_ctx["today"])
+    with st.container(key="myplan"):
+        st.html('<div class="itin-h">My plan</div><div class="itin-sub">ITINERARY · COUNTED BACK FROM EACH DEADLINE · '
+                'RULES IN CONFIG.PY · NO AI</div>')
+        if not chosen:
+            st.caption("Open a program on the board and press **Add to my plan**. Your steps appear here.")
+        else:
+            cols = st.columns(min(len(chosen), 4))
+            for n, d in enumerate(chosen):
+                cols[n % len(cols)].button(f"✕  Remove {d['school']}", key=f"unplan_{d['id']}", width="stretch",
+                                           on_click=set_plan, args=([i for i in ss.plan_ids if i != d["id"]],))
+            stops = [f'<li class="today"><span class="d">TODAY · {ticket_date(today)}</span>'
+                     '<span class="n">YOUR JOURNEY STARTS HERE</span></li>']
+            for x in plan["steps"]:
+                days = (date.fromisoformat(x["date"]) - today).days
+                when = "TODAY" if days == 0 else f"IN {days} DAYS"
+                late = (f'<span class="late">LATE · was due {ticket_date(x["due"])}</span>' if x["late"] else "")
+                stops.append(f'<li class="{x["kind"]}"><span class="d">{ticket_date(x["date"])}</span>'
+                             f'<span class="t">{esc(x["task"])}</span><span class="n">{when}</span>{late}</li>')
+            st.html(f'<ol class="tl">{"".join(stops)}</ol>')
+            for note in plan["notes"]:
+                st.caption(note)
+            if plan["steps"]:
+                st.download_button("Add my plan to calendar (.ics)", planner.ics(plan), file_name="my-plan.ics",
+                                   mime="text/calendar", on_click="ignore", icon=":material/calendar_month:")
+        if missing:
+            st.caption(f"{len(missing)} program(s) in your plan are not on this board (your details changed). "
+                       "They come back when they match again.")
 
 
 ADVICE_LANGS = {"English": "English", "中文": "Traditional Chinese (繁體中文)"}
@@ -1534,7 +1593,7 @@ def board_area():
             st.html(
                 f'<div class="fb-row t-{d["tier"].lower()}">'
                 f'<span class="fb-code">{flaps(code)}</span>'
-                f'<span class="fb-dest">{esc(d["school"])}<small>{esc(d["program"])} · {esc(d["city"])}, {esc(d["country"] or "")}</small></span>'
+                f'<span class="fb-dest">{esc(d["school"])}{' <b class="inplan">★ IN PLAN</b>' if d["id"] in ss.plan_ids else ""}<small>{esc(d["program"])} · {esc(d["city"])}, {esc(d["country"] or "")}</small></span>'
                 f'<span class="fb-status"><span class="pill t-{d["tier"].lower()}">{d["tier"].upper()}</span></span>'
                 f'<span class="fb-gate">{deadline}</span>'
                 f'<span class="fb-days">{days_txt}{"<small> days left</small>" if days_txt.isdigit() else ""}</span>'
@@ -1564,6 +1623,7 @@ def board_area():
             "Target vs. Dream; it has its own column (tuition only for every program; scholarships never count).\n\n"
             "**Status** (the first that applies): CLOSED (deadline passed) · DELAYED (a requirement is not met) · "
             "CHECK OFFICIAL PAGE (IELTS, tuition or the deadline is not stated) · ON TIME.")
+    plan_section(rows)
 
 
 

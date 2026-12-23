@@ -52,6 +52,22 @@ GPA_CLOSABLE_GAP_POINTS = 0.05
 # is no longer used.
 RULES_VERSION = 1
 
+# ---- My plan (planner.py): steps counted back from each chosen program's deadline. No LLM.
+# weeks_before: how long before the deadline the step is due (None = today, to start right away).
+# A step that would fall before today is moved to today and marked "late". when: "always", or "ielts_gap" (only when the
+# student is below the IELTS overall or lowest-band requirement). {school}, {program},
+# {ielts_overall} and {ielts_min_band} are filled in from the program record.
+PLAN_RULES = [
+    {"weeks_before": None, "when": "ielts_gap",
+     "task": "Start IELTS preparation: aim for {ielts_overall} overall, no band below {ielts_min_band}"},
+    {"weeks_before": 8, "when": "ielts_gap",
+     "task": "Take IELTS again: {ielts_overall} overall, no band below {ielts_min_band}"},
+    {"weeks_before": 6, "when": "always", "task": "Draft your SOP for {school}"},
+    {"weeks_before": 4, "when": "always", "task": "Ask referees for recommendation letters ({school})"},
+    {"weeks_before": 2, "when": "always", "task": "Check requirements and fees on the official page ({school})"},
+    {"weeks_before": 1, "when": "always", "task": "Submit the application to {school}"},
+]
+
 # How a free-text field ("MS Data Science", "MBA") maps to the canonical
 # "field" values used in programs.json.
 FIELD_ALIASES = {
