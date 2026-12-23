@@ -121,7 +121,7 @@ What we observed:
 | Legacy chat question, MCP part only (3 servers) | 3.66 s (3.58–3.67) | 3.20 s (3.10–3.22) | **0.052 s** (0.048–0.056) |
 | Load the student profile (1 server) | 1.16 s (1.16–1.16) | 1.06 s (1.05–1.25) | **0.005 s** (0.005–0.006) |
 
-- **The first request after the app starts still takes about 2.2 s for the board**, because the servers have to start. After that, every request reuses them, about 40× faster for the board.
+- **The first request after the app starts still takes about 2.2 s for the board**, because the servers have to start. After that, every request reuses them: 35–40× faster for the board (0.063 s vs. 2.2–2.5 s).
 - In the browser: board 1.5 s the first time, then 0.1–0.2 s when switching students. That includes the page redraw.
 
 **Two problems found and fixed during development**
