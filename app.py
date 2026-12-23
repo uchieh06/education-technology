@@ -1605,11 +1605,13 @@ def board_area():
                 for k in [k for k in ss if str(k).startswith(f"advres_{d['id']}_")]:
                     del ss[k]  # a fresh dialog shows the button again (a second click uses the cache)
                 boarding_pass(d["id"])
-    calls = [t for t in ctx["trace"] if "start" not in t.get("tool", "")]
+    calls = [t for t in ctx["trace"] if coordinator.is_call(t)]
+    started = sum(1 for t in ctx["trace"] if t.get("tool") == coordinator.STARTED)
+    servers = f"{started} SERVERS STARTED" if started else f"{len(ctx['trace']) - len(calls)} SESSIONS REUSED"
     asked = sum(1 for e in ss.log if e["mode"].startswith("Advisor"))
     st.html(f'<div class="fb-foot"><span>THIS BOARD USED 0 AI CALLS · ASK THE ADVISOR: {asked} AI CALL'
             f'{"" if asked == 1 else "S"}</span>'
-            f'<span>MCP: {len(calls)} CALLS · {len(ctx["trace"]) - len(calls)} SERVERS · {ctx["seconds"]:.1f} S</span>'
+            f'<span>MCP: {len(calls)} CALLS · {servers} · {ctx["seconds"]:.1f} S</span>'
             f'<span>{"DEMO DATA" if programs_are_demo() else "OFFICIAL DATA · HUMAN-CHECKED"}</span></div>')
     with st.expander("How is the status decided?"):
         st.markdown(

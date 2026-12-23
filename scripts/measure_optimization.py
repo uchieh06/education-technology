@@ -76,7 +76,7 @@ llm.chat_usage = counted_chat_usage  # run_tests and the advisor both call llm.c
 
 
 def mcp_calls(trace):
-    return sum(1 for t in trace or [] if "start" not in t.get("tool", ""))
+    return sum(1 for t in trace or [] if coordinator.is_call(t))
 
 
 def legacy(rep, mock):

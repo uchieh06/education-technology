@@ -97,6 +97,31 @@ What we observed:
 - **Ask the advisor still takes about 13 s the first time** (11–20 s here; up to about 30 s in the Step 4 checks). Only the second click for the same data is instant.
 - **Only 11 programs.** P1 and P4 get a single program on the board with their own countries and field. The demo uses "Countries: Any" to show more.
 - **Step 6's Legacy chat uses the new "tuition only" budget basis** (Step 3). Its prompt differs from the 12-11 baseline in this one rule, so the 12-11 and 12-23 chat runs are not exactly the same system.
-- **The board takes about 2.2 s**, almost all of it starting 2 MCP servers. Reusing the servers (Step 4.5, optional) is expected to bring this well under 1 s.
+- **The board took about 2.2 s in this run**, almost all of it starting 2 MCP servers. Step 4.5 (section 6) keeps the servers running and brings later loads to about 0.06 s.
 - **Timing scope**: chat and advisor times are measured on the pipeline functions themselves (`scripts/run_tests.converse`, `advisor.ask`), not in the browser. The page redraw adds about 1–2 s in the app.
 - **Repeats**: 3 per scenario. Enough to show the spread, not enough for statistics.
+
+## 6. Step 4.5: reusing the MCP servers (branch `mcp-reuse`)
+
+Each MCP server is started once per app process. Its stdio session is kept open and reused by every later request (`coordinator._Pool`; switch: `config.MCP_REUSE`, or env `MCP_REUSE=0`).
+- A server that dies is started again and the request is retried once.
+- If the shared sessions fail completely, the app falls back to starting servers per request.
+- The MCP log shows "start + initialize" or "session reused" for every request.
+
+`python scripts/measure_mcp_reuse.py` (no LLM; 3 runs each; median, with min–max):
+
+| Task | Per request (before) | Shared, first request of a fresh app | Shared, reused |
+| --- | --- | --- | --- |
+| Board: see recommended schools (2 servers) | 2.46 s (2.42–2.81) | 2.22 s (2.17–2.29) | **0.063 s** (0.058–0.064) |
+| Legacy chat question, MCP part only (3 servers) | 3.66 s (3.58–3.67) | 3.20 s (3.10–3.22) | **0.052 s** (0.048–0.056) |
+| Load the student profile (1 server) | 1.16 s (1.16–1.16) | 1.06 s (1.05–1.25) | **0.005 s** (0.005–0.006) |
+
+Stability checks (`tests/test_mcp_pool.py`, full suite run 3 times in a row: 65/65 each time):
+- Same board as with per-request servers.
+- One process per server after many requests.
+- 4 threads × 5 requests at once.
+- A killed server is started again inside the pool (no fallback needed).
+- Profile writes are seen by the next read.
+- The per-request fallback works when the pool can't start.
+- No server processes are left after the process exits.
+

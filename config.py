@@ -26,6 +26,12 @@ CONVERSATION_FILE = DATA_DIR / "conversations.json"  # chat history per student 
 
 STALE_DAYS = 30
 
+# MCP servers: True = start each server once per app process and reuse the stdio session
+# (coordinator._Pool, Step 4.5); False = start them for every request (the original way).
+# The environment variable MCP_REUSE=0 / 1 overrides this. If the shared sessions fail, the
+# coordinator falls back to per-request servers by itself.
+MCP_REUSE = True
+
 # Fixed exchange rates used for every budget check. Not live rates: update
 # them by hand before the demo and change FX_AS_OF. The UI shows which rate
 # was used for each program.
