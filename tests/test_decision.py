@@ -46,9 +46,15 @@ class Tiers(unittest.TestCase):
         self.assertEqual((d["tier"], d["rule"], d["status"], d["budget"]["state"]), ("Safety", "R1", "ON TIME", "within"))
 
     def test_r2_over_budget_alone_is_target_not_dream(self):
-        d = decide("UK-EDI-MSC-CS", P1)  # P1 meets every academic requirement; 81% over budget
+        d = decide("UK-EDI-MSC-CS", P1)  # P1 meets every academic requirement; tuition 30% over budget
         self.assertEqual((d["tier"], d["rule"]), ("Target", "R2"))
-        self.assertEqual(d["budget"]["label"], "✗ 81% over")
+        self.assertEqual(d["budget"]["label"], "✗ 30% over")
+
+    def test_budget_is_tuition_only(self):
+        # Edinburgh's record has an official living-cost estimate (GBP 18,504); it must not count
+        d = decide("UK-EDI-MSC-CS", P1)
+        self.assertEqual(d["cost_twd"], 47_680 * config.FX_TO_TWD["GBP"])
+        self.assertIsNotNone(d["living_twd"])
 
     def test_r2_unstated_ielts_band_caps_at_target(self):
         d = decide("AU-ADL-MDS", P1, ielts_min_band=None)
@@ -80,6 +86,23 @@ class Tiers(unittest.TestCase):
         p = PROGRAMS["UK-EDI-MSC-CS"]
         with_s, without = decision.decide(p, P1, rich, TODAY), decision.decide(p, P1, [], TODAY)
         self.assertEqual((with_s["tier"], with_s["budget"]), (without["tier"], without["budget"]))
+
+
+class SameBasisAsFeasibility(unittest.TestCase):
+    """The board and the Feasibility agent (which checks Ask the advisor) must agree on the budget."""
+
+    def feasible_as_safety(self, pid, profile):
+        p = PROGRAMS[pid]
+        draft = {"programs": [{"id": pid, "tier": "Safety"}], "plan": []}
+        problems, _ = decision.system2.feasibility(draft, {pid: p}, profile, [], TODAY)
+        return not problems
+
+    def test_every_program_every_student(self):
+        for name, profile in (("P1", P1), ("P2", P2), ("P3", P3), ("P4", P4)):
+            for pid in PROGRAMS:
+                d = decide(pid, profile)
+                with self.subTest(student=name, program=pid):
+                    self.assertEqual(d["tier"] == "Safety", self.feasible_as_safety(pid, profile))
 
 
 class Status(unittest.TestCase):

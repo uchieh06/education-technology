@@ -152,8 +152,18 @@ def match(profile, scholarships=None):
 
 
 def why(d):
-    """One plain sentence for the details page."""
+    """One plain sentence for the details page, naming this program's own reason."""
     text = d["rule_text"]
+    if d["rule"] == "R2":
+        reasons = []
+        if d["budget"]["state"] == "over":
+            reasons.append(f"the tuition is {d['budget']['over_text']} over your budget")
+        reasons += [b.replace("Can't confirm Safety: ", "the official page does not state the ")
+                    .replace("Can't confirm it fits the budget: tuition not stated", "the official page does not state the tuition")
+                    .replace("requirement not stated", "requirement")
+                    for b in d["safety_blockers"]]
+        if reasons:
+            text = "Meets every academic requirement, but " + " and ".join(reasons) + ", so it can't be Safety."
     academic = [g for g in d["gaps"] if g["academic"]]
     if academic:
         text += " Gaps: " + ", ".join(

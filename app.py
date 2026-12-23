@@ -115,7 +115,7 @@ def profile_text():
         f"- IELTS: overall {s.f_ielts}, lowest band {s.f_ielts_low}\n"
         f"- Target program: {s.f_field or 'not decided'}\n"
         f"- Target countries: {s.f_countries or 'open'}\n"
-        f"- Budget: about {s.f_budget:,} TWD per year (tuition + living)\n"
+        f"- Budget: about {s.f_budget:,} TWD per year (compared with tuition)\n"
         f"- Target intake: {s.f_intake}\n"
         f"- Other notes: {s.f_notes or 'none'}"
     )
@@ -805,19 +805,20 @@ def program_card(p, mid):
         return f"<div><span>{short} {esc(r)} · YOU {esc(y)}</span> {mark(ok)}</div>"
 
     cost_ok = checks["Cost / year"][2]
-    living = (f" + living {CURRENCY.get(p['living_cost_currency'], '')}{p['living_cost_amount']:,}"
-              if p.get("living_cost_amount") is not None else "")
     reqs = (
         req("IELTS overall", "IELTS") + req("IELTS lowest band", "BAND") + req("GPA", "GPA")
-        + f"<div><span>TUITION {sym}{p['tuition']:,}{living} · BUDGET</span> {mark(cost_ok)}</div>"
+        + f"<div><span>TUITION {sym}{p['tuition']:,} · BUDGET</span> {mark(cost_ok)}</div>"
     )
     days = p["days_left"]
     if p.get("deadline"):
         departure = f"<b>{ticket_date(p['deadline'])}</b><small>in {days} days</small>"
     else:  # no date published yet: say so instead of guessing
         departure = '<b class="ns">NOT STATED</b><small class="ns">check official page</small>'
-    note = (f"Cost ≈ NT${p['cost_twd']:,.0f}/yr ({esc(p['cost_basis'])}) vs. budget NT${int(ss.f_budget):,}"
+    note = (f"Tuition ≈ NT${p['cost_twd']:,.0f}/yr vs. budget NT${int(ss.f_budget):,} (tuition only)"
             f" · rate {esc(', '.join(p['rates']))} ({esc(config.FX_AS_OF)}).")
+    if p.get("living_twd") is not None:  # reference only: never part of the budget check
+        note += (f"<br>Living cost, official estimate: {CURRENCY.get(p['living_cost_currency'], '')}"
+                 f"{p['living_cost_amount']:,}/yr ≈ NT${p['living_twd']:,.0f}. Reference only, not in the budget check.")
     if p["scholarship"]:
         s = p["scholarship"]
         note += (f"<br>If awarded: NT${p['net_twd']:,.0f}/yr with {esc(s['name'])} "
@@ -1373,7 +1374,7 @@ def check_in():
         a, b = st.columns(2)
         a.text_input("Program you want", key="ci_field", placeholder="e.g. MS Data Science, MBA (empty = any)")
         b.text_input("Countries", key="ci_countries", placeholder="e.g. UK, Australia (or Any)")
-        st.number_input("Budget per year in TWD (tuition + living)", 0, 10_000_000, step=50_000, key="ci_budget")
+        st.number_input("Budget per year in TWD (compared with tuition)", 0, 10_000_000, step=50_000, key="ci_budget")
         if editing:
             a, b = st.columns(2)
             a.form_submit_button("Check in  →", type="primary", on_click=finish_check_in, width="stretch")
@@ -1415,9 +1416,9 @@ def boarding_pass(pid):
             "city": system2.city_name(program), "currency": program["tuition_currency"],
             "tuition": program["tuition_amount"]}
     program_card(card, "board")
-    st.html(f'<div class="fit"><div class="fit-h">WHY {d["tier"].upper()}? · {esc(d["status"])}</div>'
+    st.html(f'<div class="fit"><div class="fit-h">WHY {d["tier"].upper()}?</div>'
             f'<div class="fit-rule">{esc(decision.why(d))}</div>'
-            f'<div class="fit-sub">Status: {esc(d["status_detail"])} · Budget: {esc(d["budget"]["label"])}</div>'
+            f'<div class="fit-sub">Status {esc(d["status"])}: {esc(d["status_detail"])}</div>'
             f'<div class="fit-note">Worked out by fixed rules from the official data and your scores '
             f'(rule {d["rule"]} of the decision model). No AI was used.</div></div>')
 
@@ -1446,7 +1447,8 @@ def board_area():
             '<span class="fb-sub">Click a program to see the details and what to do next.</span></div>'
             f'<span class="fb-clock">TODAY {ticket_date(ctx["today"])}</span></div>'
             '<div class="fb-cols"><span>CITY</span><span>PROGRAM</span><span>GATE</span><span>DEADLINE</span>'
-            '<span>DAYS</span><span title="Tuition + living cost per year vs. your budget. '
+            '<span>DAYS</span><span title="Tuition per year vs. your budget (tuition only, the same for every '
+            'program; living costs are on the details page). Scholarships never count.'
             'Scholarships never count.">BUDGET ⓘ</span><span>STATUS</span><span></span></div>')
     if ss.board_all:
         st.info("No program in our database matches your program and countries, so every program is listed.")
@@ -1464,7 +1466,7 @@ def board_area():
         days_txt = "—" if days is None else "closed" if days < 0 else "today" if days == 0 else str(days)
         deadline = ticket_date(d["deadline"]) if d["deadline"] else '<span class="ns">NOT STATED</span>'
         code = d["city_code"] or CITY_CODE.get(d["city"], d["city"][:3].upper())
-        basis = "tuition only" if d["living_twd"] is None else "tuition + living"
+        basis = "tuition only"
         cost = f"{money_short(d['cost_twd'])}/yr · {basis}" if d["tuition_twd"] is not None else "check official page"
         with st.container(key=f"flight_{d['id']}"):
             st.html(
@@ -1493,7 +1495,7 @@ def board_area():
             + f"\n\nA gap *can be closed* when IELTS (overall and lowest band) is at most "
             f"{config.IELTS_CLOSABLE_GAP:g} short, or GPA is at most {config.GPA_CLOSABLE_GAP_POINTS * 100:g} "
             "percentage points below (each GPA taken as a share of its own scale). The budget never decides "
-            "Target vs. Dream; it has its own column (tuition + living cost; scholarships never count).\n\n"
+            "Target vs. Dream; it has its own column (tuition only for every program; scholarships never count).\n\n"
             "**Status** (the first that applies): CLOSED (deadline passed) · DELAYED (a requirement is not met) · "
             "CHECK OFFICIAL PAGE (IELTS, tuition or the deadline is not stated) · ON TIME.")
 

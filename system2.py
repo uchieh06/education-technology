@@ -139,9 +139,12 @@ def assess(program, profile, scholarships, today):
     living_twd = None
     if program.get("living_cost_amount") is not None and program.get("living_cost_currency"):
         living_twd = to_twd(program["living_cost_amount"], program["living_cost_currency"])
-    cost = (tuition_twd or 0) + (living_twd or 0)
+    # The budget is compared with TUITION ONLY, for every program (board, Feasibility, Fact-check
+    # and the advice all use this). Only some records have an official living-cost estimate, so
+    # adding it would make those programs look dearer than the rest; it is shown for reference.
+    cost = tuition_twd or 0
     budget = int(profile.get("budget") or 0)
-    basis = "tuition + living cost" if living_twd is not None else "tuition only (no official living-cost data)"
+    basis = "tuition only"
     rates = [rate_label(program["tuition_currency"])]
     if living_twd is not None and program["living_cost_currency"] != program["tuition_currency"]:
         rates.append(rate_label(program["living_cost_currency"]))
@@ -195,7 +198,8 @@ def build_context(candidates, scholarships):
     for p in candidates:
         sources.append(dict(title=f"{p['school']} — {p['program']}", url=p["official_url"],
                             last_verified=p["last_verified"], ref=p["id"], origin=p.get("origin", "demo")))
-        living = (f"living ≈ {p['living_cost_currency']} {p['living_cost_amount']:,}/yr"
+        living = (f"living ≈ {p['living_cost_currency']} {p['living_cost_amount']:,}/yr (official estimate, "
+                  "reference only, not part of the budget check)"
                   if p.get("living_cost_amount") is not None else "living cost: no official data")
         gpa = f"GPA {p['gpa_min']}/{p['gpa_scale']}" if p.get("gpa_min") is not None else "GPA: no official data"
         lines.append(
@@ -231,8 +235,8 @@ Rules:
   from CONTEXT; use null where CONTEXT says "not stated", and tell the student to check the official page. Every number in "answer" must come from CONTEXT, the profile, or a plain conversion with
   the exchange rates given. Cite every fact with its source number, e.g. [2].
 - Tiers: Safety = the IELTS overall AND lowest-band requirements are STATED in CONTEXT and the student
-  meets them, the student meets the GPA requirement when one is stated, and tuition plus living cost (when
-  known) is within budget WITHOUT counting scholarships. If an IELTS requirement or the tuition is "not
+  meets them, the student meets the GPA requirement when one is stated, and the TUITION alone is within
+  budget WITHOUT counting scholarships (a living-cost estimate is reference only and never decides a tier). If an IELTS requirement or the tuition is "not
   stated", the highest allowed tier is Target; say why ("IELTS requirement not stated") and never say such
   a program fits the budget unless its cost is stated. A cost after a scholarship may
   only be mentioned as "if awarded" and never decides a tier. Target = at most one gap.
