@@ -32,6 +32,21 @@ STALE_DAYS = 30
 FX_TO_TWD = {"TWD": 1.0, "USD": 32.0, "GBP": 41.0, "AUD": 21.0, "EUR": 35.0}
 FX_AS_OF = "fixed table in config.py, set 2026-12-09"
 
+# ---- Departure board decision model (decision.py). Rules only, no LLM.
+# Safety:  every requirement stated and met, cost within budget (same rule as the Feasibility agent).
+# Target:  not Safety, and every academic gap (English, GPA) is small enough to close.
+#          A program that meets every academic requirement but is over budget, or whose
+#          IELTS / tuition is not stated, is Target too: cost never decides Target vs. Dream.
+# Dream:   at least one academic gap is bigger than the limits below.
+# IELTS: the student may be at most this many points below the requirement, for the overall
+# score AND for the lowest band (6.0 vs. 6.5 is closable, 6.0 vs. 7.0 is not).
+IELTS_CLOSABLE_GAP = 0.5
+# GPA: both GPAs are first turned into a share of their own scale (3.2/4.3 = 74.4%,
+# 4.5/7 = 64.3%). The student may be at most this many PERCENTAGE POINTS below:
+# 0.05 = 5 points, so 70% vs. a required 74% is closable (4 points). It is NOT a relative
+# 5% (that would be 74% x 0.95 = 70.3%).
+GPA_CLOSABLE_GAP_POINTS = 0.05
+
 # How a free-text field ("MS Data Science", "MBA") maps to the canonical
 # "field" values used in programs.json.
 FIELD_ALIASES = {

@@ -126,14 +126,14 @@ def call_llm(messages, system=SYSTEM_PROMPT, mock=None):
     """messages: list of {"role": "user"|"assistant", "content": str}.
     mock: optional function giving the Mock provider's reply (used by System 2)."""
     s = st.session_state
-    return llm.chat(s.provider, s.model, s.api_key, s.temperature, messages, system, mock)
+    return llm.chat_usage(s.provider, s.model, s.api_key, s.temperature, messages, system, mock)
 
 
 def run_and_log(mode, messages, system=SYSTEM_PROMPT, mock=None, label=None):
     """Call the model, time it, and record the run for the Verification Log."""
     t0 = time.time()
     try:
-        output = call_llm(messages, system, mock)
+        output, usage = call_llm(messages, system, mock)
     except Exception as e:  # show the error instead of crashing the app
         if llm.is_timeout(e):
             st.warning(f"The model did not answer within {llm.TIMEOUT_S} s ({mode}), so this call was stopped. "
@@ -153,6 +153,7 @@ def run_and_log(mode, messages, system=SYSTEM_PROMPT, mock=None, label=None):
         "input": messages[-1]["content"],
         "output": output,
         "latency_s": round(time.time() - t0, 2),
+        **usage,  # input_tokens / output_tokens as the API returned them (None + usage_note if it did not)
     }
     st.session_state.log.append(entry)
     try:
@@ -486,7 +487,7 @@ h1, h2, h3 {font-family: var(--serif) !important; font-weight: 400 !important; l
 .fb-title .flap i {font-size:1.3rem; padding:4px 6px;}
 .fb-sub {display:block; margin-top:10px; font-family:'Inter','Noto Sans TC',sans-serif; font-size:.84rem; color:#C9CFDB;}
 .fb-clock {font-size:.72rem; letter-spacing:.16em; color:#9AA3B5; white-space:nowrap;}
-.fb-cols, .fb-row {display:grid; grid-template-columns: minmax(0,1fr) 128px 96px 64px 220px 56px; gap:16px; align-items:center;}
+.fb-cols, .fb-row {display:grid; grid-template-columns: minmax(0,1fr) 128px 92px 120px 230px 52px; gap:16px; align-items:center;}
 .fb-cols {background:#12161F; color:#8A93A6; font-family: var(--mono); font-size:.62rem; letter-spacing:.16em;
   padding:8px 22px; border-bottom:1px solid #2A3140;}
 .fb-cols span[title] {cursor:help;}
@@ -508,6 +509,11 @@ h1, h2, h3 {font-family: var(--serif) !important; font-weight: 400 !important; l
 .fb-gate small {font-family:'Inter','Noto Sans TC',sans-serif; letter-spacing:0;}
 .fb-fit {font-family:var(--mono); font-size:1.05rem; color:#F5C542;} .fb-fit small {font-size:.62rem; color:#7D869A;}
 .fb-rem {font-size:.84rem; color:#E9ECF2; line-height:1.35;}
+.fb-rem small {display:block; color:#9AA3B5; font-size:.76rem; margin-top:3px;}
+.sc {font-family:var(--mono); font-size:.68rem; letter-spacing:.1em; font-weight:600;}
+.sc-on {color:#5BD08A;} .sc-delayed {color:#F5C542;} .sc-check {color:#7FC4F0;} .sc-closed {color:#E07A6B;}
+.fb-budget {font-family:var(--mono); font-size:.76rem;}
+.b-within {color:#5BD08A;} .b-over {color:#F08A7A;} .b-not_stated {color:#9AA3B5;}
 .fb-view {font-family:var(--mono); font-size:.68rem; letter-spacing:.1em; color:#7D869A; text-align:right; white-space:nowrap;}
 .pill {display:inline-block; font-family:var(--mono); font-size:.66rem; font-weight:600; letter-spacing:.12em; padding:3px 8px; border-radius:3px; color:#fff;}
 .pill.t-safety {background:#2E7D4F;} .pill.t-target {background:#2F5DA8;} .pill.t-dream {background:#6B4FA0;} .pill.t-departed {background:#4A5160;}
@@ -544,10 +550,11 @@ h1, h2, h3 {font-family: var(--serif) !important; font-weight: 400 !important; l
 .brief {background:var(--sheet); border-left:4px solid var(--gold); padding:12px 16px; border-radius:4px; font-size:.92rem; line-height:1.6;}
 @media (max-width: 900px) {  /* phone / narrow: school + status on top, what's missing and deadline below */
   .fb-cols {display:none;}
-  .fb-row {grid-template-columns: minmax(0,1fr) auto; grid-template-areas: "dest status" "rem rem" "gate gate"; row-gap:6px; column-gap:10px;}
+  .fb-row {grid-template-columns: minmax(0,1fr) auto; grid-template-areas: "dest status" "budget budget" "rem rem" "gate gate"; row-gap:6px; column-gap:10px;}
   .fb-dest {grid-area:dest;} .fb-status {grid-area:status; align-self:start;} .fb-rem {grid-area:rem;}
+  .fb-budget {grid-area:budget;}
   .fb-gate {grid-area:gate; font-size:.72rem;} .fb-gate small {display:inline; margin-left:6px;}
-  .fb-fit, .fb-view {display:none;}
+  .fb-view {display:none;}
   .fb-top {flex-direction:column; align-items:flex-start;}
   .fb-sec small {display:none;}
 }
@@ -1374,15 +1381,13 @@ def board_rows():
     key = json.dumps(profile(), sort_keys=True, default=str)
     if ss.get("board_key") != key:
         with st.spinner("Updating your board…"):
-            ctx = coordinator.gather(ss.uid, "", profile(), limit=None)
-        programs = ctx["candidates"] or ctx["all_programs"]
-        ss.board_all = not ctx["candidates"]
-        ss.board_ctx = ctx
-        ss.board_programs = {p["id"]: p for p in programs}
+            result = decision.match(profile())
+        result["profile"] = profile()
+        ss.board_all = not result["matched"]
+        ss.board_ctx = result
+        ss.board_programs = result["programs"]
         ss.board_key = key
-    ctx = ss.board_ctx
-    return decision.board(list(ss.board_programs.values()), ctx["profile"], coordinator.load_scholarships(),
-                          date.fromisoformat(ctx["today"]))
+    return ss.board_ctx["rows"]
 
 
 def flaps(text, cls=""):
@@ -1411,19 +1416,16 @@ def captain_briefing(provider, model, temperature, lang, today_iso, program_json
 def boarding_pass(pid):
     program = ss.board_programs[pid]
     ctx = ss.board_ctx
-    d = decision.decide(program, ctx["profile"], coordinator.load_scholarships(), date.fromisoformat(ctx["today"]))
-    card = {**program, **d, "tier_given": d["tier"], "why": "", "url": program["official_url"],  # why: shown below
+    today, schol = date.fromisoformat(ctx["today"]), coordinator.load_scholarships()
+    d = decision.decide(program, ctx["profile"], schol, today)
+    card = {**program, **system2.assess(program, ctx["profile"], schol, today), "tier": d["tier"],
+            "tier_given": d["tier"], "why": "", "url": program["official_url"],  # why: shown below
             "city": system2.city_name(program), "currency": program["tuition_currency"],
             "tuition": program["tuition_amount"]}
     program_card(card, "board")
-    names = {"English": "English", "Academic": "Grades", "Budget": "Budget", "Time": "Time left"}
-    bars = "".join(
-        f'<div class="fit-row"><span>{names[k]}</span><span class="fit-bar"><b style="width:{v * 100:.0f}%"></b></span>'
-        f'<span>{v * decision.WEIGHTS[k]:.0f} / {decision.WEIGHTS[k]}</span></div>'
-        for k, v in d["parts"].items())
-    st.html(f'<div class="fit"><div class="fit-h">WHY {d["tier"].upper()}?</div>'
+    st.html(f'<div class="fit"><div class="fit-h">WHY {d["tier"].upper()}? · {esc(d["status"])}</div>'
             f'<div class="fit-rule">{esc(decision.why(d))}</div>'
-            f'<div class="fit-sub">Fit score {d["fit"]} / 100: how well you match</div>{bars}'
+            f'<div class="fit-sub">Status: {esc(d["status_detail"])} · Budget: {esc(d["budget"]["label"])}</div>'
             f'<div class="fit-note">Worked out by fixed rules from the official data and your scores '
             f'(rule {d["rule"]} of the decision model). No AI was used.</div></div>')
     st.html('<div class="brief-h">EXPLAIN IN PLAIN WORDS <small>· AI, 1 call the first time, saved after that</small></div>')
@@ -1478,18 +1480,20 @@ def board_area():
     st.html(f'<div class="fb-top"><div><span class="fb-title">{flaps("DEPARTURES")}</span>'
             '<span class="fb-sub">Click a program to see the details and what to do next.</span></div>'
             f'<span class="fb-clock">TODAY {ticket_date(TODAY)}</span></div>'
-            '<div class="fb-cols"><span>PROGRAM</span><span>DEADLINE</span><span>STATUS</span>'
-            '<span title="How well you match, 0-100: English, grades, budget, time left">FIT ⓘ</span>'
-            "<span>WHAT'S MISSING</span><span></span></div>")
+            '<div class="fb-cols"><span>PROGRAM</span><span>DEADLINE</span><span>GATE</span>'
+            "<span>BUDGET</span><span>STATUS</span><span></span></div>")
     if ss.board_all:
         st.info("No program in our database matches your program and countries, so every program is listed.")
     tier = None
-    for p, d in rows:
-        if d["tier"] != tier:
-            tier = d["tier"]
-            count = sum(1 for _, x in rows if x["tier"] == tier)
+    for d in rows:
+        p = ss.board_programs[d["id"]]
+        group = "CLOSED" if d["status"] == "CLOSED" else d["tier"]
+        if group != tier:
+            tier = group
+            count = sum(1 for x in rows if ("CLOSED" if x["status"] == "CLOSED" else x["tier"]) == tier)
+            help_text = decision.TIER_HELP.get(tier, "The deadline has passed.")
             st.html(f'<div class="fb-sec"><span class="pill t-{tier.lower()}">{tier.upper()}</span>'
-                    f'<span>{esc(decision.TIER_HELP[tier])}</span><small>{count} program{"s" if count > 1 else ""}</small></div>')
+                    f'<span>{esc(help_text)}</span><small>{count} program{"s" if count > 1 else ""}</small></div>')
         if p.get("deadline"):
             days = d["days_left"]
             left_txt = "closed" if days < 0 else "today" if days == 0 else f"in {days} days"
@@ -1502,8 +1506,9 @@ def board_area():
                 f'<span class="fb-dest">{esc(p["school"])}<small>{esc(p["program"])} · {esc(system2.city_name(p))}, {esc(p["country"])}</small></span>'
                 f'<span class="fb-gate">{gate}</span>'
                 f'<span class="fb-status"><span class="pill t-{d["tier"].lower()}">{d["tier"].upper()}</span></span>'
-                f'<span class="fb-fit">{d["fit"]}<small>/100</small></span>'
-                f'<span class="fb-rem">{esc(d["remark"])}</span>'
+                f'<span class="fb-budget b-{d["budget"]["state"]}">{esc(d["budget"]["label"])}</span>'
+                f'<span class="fb-rem"><b class="sc sc-{d["status"].split()[0].lower()}">{esc(d["status"])}</b>'
+                f'<small>{esc(d["status_detail"])}</small></span>'
                 '<span class="fb-view">View →</span></div>')
             if st.button(f"Open details: {p['school']}", key=f"open_{p['id']}"):
                 boarding_pass(p["id"])
@@ -1513,17 +1518,15 @@ def board_area():
     with st.expander("How is the status decided?"):
         st.markdown(
             "By fixed rules, not AI: the same scores always give the same board.\n\n"
-            "| Rule | When | Status |\n| --- | --- | --- |\n"
-            + "\n".join(f"| {r} | {t} | {s} |" for (r, t), s in zip(decision.RULES.items(),
-                                                                     ["Departed", "Safety", "Target", "Target", "Dream"]))
-            + "\n\nThree requirements are checked: **English** (IELTS overall and lowest band together), **GPA** "
-            "(compared as a share of each scale), and **cost** (tuition + living cost vs. your budget; scholarships "
-            "never count). A gap *can be closed* when IELTS is at most 0.5 short, GPA at most 5% of the scale below, "
-            "or the cost at most 20% over budget.\n\n"
-            "**Fit score** (orders programs within a status): "
-            + ", ".join(f"{n} {decision.WEIGHTS[k]}" for k, n in
-                        {"English": "English", "Academic": "grades", "Budget": "budget", "Time": "time left"}.items())
-            + " points. Each part counts half when you just meet it or the official page does not say.")
+            "**Gate**\n\n| Rule | When | Gate |\n| --- | --- | --- |\n"
+            + "\n".join(f"| {r} | {t} | {g} |" for (r, t), g in zip(decision.RULES.items(),
+                                                                     ["Safety", "Target", "Target", "Dream"]))
+            + f"\n\nA gap *can be closed* when IELTS (overall and lowest band) is at most "
+            f"{config.IELTS_CLOSABLE_GAP:g} short, or GPA is at most {config.GPA_CLOSABLE_GAP_POINTS * 100:g} "
+            "percentage points below (each GPA taken as a share of its own scale). The budget never decides "
+            "Target vs. Dream; it has its own column. Scholarships never count.\n\n"
+            "**Status** (the first that applies): CLOSED (deadline passed) · DELAYED (a requirement is not met) · "
+            "CHECK OFFICIAL PAGE (IELTS, tuition or the deadline is not stated) · ON TIME.")
 
 
 # ---------------------------------------------------------------- chat

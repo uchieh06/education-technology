@@ -1,155 +1,178 @@
 """
-Decision model: which tier a program is for one student, how well it fits, and why.
+Decision model for the departure board: tier, status and budget for every program, from
+the student's profile and the database. Rules only, no LLM: the same profile always gives
+the same board, and every result can be traced to one rule below.
 
-Rules only, no LLM: the same profile and database always give the same board, it
-costs nothing to compute, and every tier can be traced to one rule below.
+Tier ("Gate") — admission chances; cost never decides Target vs. Dream:
+    R1  Safety  every requirement is stated and met, cost within budget (= Feasibility rule)
+    R2  Target  every academic requirement is met, but over budget or IELTS/tuition not stated
+    R3  Target  some academic gap, each small enough to close (limits in config.py)
+    R4  Dream   at least one academic gap is bigger than the limits
 
-    Rule  When                                                            Tier
-    R0    the deadline has passed                                         Departed
-    R1    every requirement is met, and IELTS + cost are all stated       Safety
-    R2    every requirement that is stated is met, but one is not stated  Target  (Safety can't be confirmed)
-    R3    one or two requirements are missed, each by a closable gap     Target
-    R4    anything else (a big gap, or all three requirements missed)     Dream
+Status — checked in this order, the first that applies is shown:
+    CLOSED               the deadline has passed (a deadline today is still open)
+    DELAYED              a stated requirement is not met (detail says by how much)
+    CHECK OFFICIAL PAGE  everything stated is met, but IELTS overall, IELTS lowest band,
+                         tuition or the deadline is not stated (GPA is not counted: most
+                         official pages give none, as in the Feasibility agent)
+    ON TIME              everything is stated and met
 
-    The three requirements are English (IELTS overall and lowest band together: one
-    retake fixes both), GPA and cost. Closable gap: IELTS at most 0.5 below (overall
-    and band), GPA at most 5 points of the scale (as a %) below, cost at most 20% over
-    the budget.
+Budget (its own column, because the tier ignores cost):
+    within / over (by how much) / not_stated (no tuition in the database)
 
-Within a tier the board is sorted by the fit score (0-100), a weighted sum of four
-margins; see WEIGHTS and score().
-
-The LLM is only used afterwards, on request, to explain a decision in words
-(briefing_prompt); check_briefing() makes sure the explanation agrees with it.
+Order: Safety, Target, Dream; within a tier the nearest deadline first and programs
+without a deadline last; CLOSED programs at the very end.
 """
 
 import re
+from datetime import date
 
+import config
+import coordinator
 import system2
 
-TIER_ORDER = ("Safety", "Target", "Dream", "Departed")
-CLOSABLE = {"IELTS overall": 0.5, "IELTS lowest band": 0.5, "GPA": 0.05, "Cost / year": 0.20}
-WEIGHTS = {"English": 30, "Academic": 30, "Budget": 25, "Time": 15}
+TIER_ORDER = ("Safety", "Target", "Dream")
+STATUS_ORDER = ("CLOSED", "DELAYED", "CHECK OFFICIAL PAGE", "ON TIME")
+KEY_FIELDS = (("ielts_overall", "IELTS overall"), ("ielts_min_band", "IELTS lowest band"),
+              ("tuition_amount", "tuition"), ("deadline", "deadline"))
 RULES = {
-    "R0": "The deadline has passed.",
-    "R1": "Meets every requirement, and IELTS and cost are stated.",
-    "R2": "Meets every stated requirement, but one is not stated, so Safety can't be confirmed.",
-    "R3": "Misses one or two requirements, each by a gap that can be closed.",
-    "R4": "Misses a requirement by a big gap, or misses all three.",
+    "R1": "Meets every requirement, all of them stated, within budget.",
+    "R2": "Meets every academic requirement, but is over budget or the official page does not state "
+          "IELTS or tuition, so Safety can't be confirmed.",
+    "R3": "Misses an academic requirement by a gap that can be closed.",
+    "R4": "Misses an academic requirement by a big gap.",
+}
+TIER_HELP = {
+    "Safety": "You meet every requirement and it fits your budget.",
+    "Target": "Close: your scores are there or nearly there.",
+    "Dream": "Big academic gaps to close first.",
 }
 
 
-def _clamp(x):
-    return max(0.0, min(1.0, x))
+def budget(a, profile):
+    """The Budget column: within, over (by how much) or not stated. Scholarships never count."""
+    limit = float(profile.get("budget") or 0)
+    if a["tuition_twd"] is None:
+        return dict(state="not_stated", over=None, over_text="", label="? not stated")
+    if a["cost_twd"] <= limit:
+        return dict(state="within", over=0.0, over_text="", label="✓ within budget")
+    over = a["cost_twd"] / limit - 1 if limit else None
+    text = f"{over:.0%}" if over is not None else "no budget set:"
+    return dict(state="over", over=over, over_text=text, label=f"✗ {text} over")
 
 
 def gaps(program, profile, a):
-    """Missed requirements as dicts: label, how far short, closable or not, short text."""
+    """Every stated requirement the student misses: how far short, academic or not, closable or not."""
     out = []
     ielts, low = float(profile.get("ielts") or 0), float(profile.get("ielts_low") or 0)
     if program.get("ielts_overall") is not None and ielts < program["ielts_overall"]:
         short = program["ielts_overall"] - ielts
-        out.append(dict(label="IELTS overall", short=short, text=f"IELTS {short:g} short"))
+        out.append(dict(label="IELTS overall", short=short, text=f"IELTS {short:g} short",
+                        closable=short <= config.IELTS_CLOSABLE_GAP + 1e-9, academic=True))
     if program.get("ielts_min_band") is not None and low < program["ielts_min_band"]:
         short = program["ielts_min_band"] - low
-        out.append(dict(label="IELTS lowest band", short=short, text=f"IELTS band {short:g} short"))
+        out.append(dict(label="IELTS lowest band", short=short, text=f"IELTS band {short:g} short",
+                        closable=short <= config.IELTS_CLOSABLE_GAP + 1e-9, academic=True))
     if program.get("gpa_min") is not None and program.get("gpa_scale") and profile.get("gpa_scale"):
         short = program["gpa_min"] / program["gpa_scale"] - profile["gpa"] / profile["gpa_scale"]
-        if short > 0:
-            out.append(dict(label="GPA", short=short, text=f"GPA {short:.0%} below"))
-    budget = float(profile.get("budget") or 0)
-    if a["tuition_twd"] is not None and a["cost_twd"] > budget:
-        short = a["cost_twd"] / budget - 1 if budget else float("inf")
-        out.append(dict(label="Cost / year", short=short, text=f"{short:.0%} over budget" if budget else "No budget set"))
-    for g in out:
-        g["closable"] = g["short"] <= CLOSABLE[g["label"]] + 1e-9
-        g["group"] = "English" if g["label"].startswith("IELTS") else g["label"]
+        if short > 1e-9:  # percentage points of each scale, see config.GPA_CLOSABLE_GAP_POINTS
+            out.append(dict(label="GPA", short=short, text=f"GPA {short * 100:.0f} pts below",
+                            closable=short <= config.GPA_CLOSABLE_GAP_POINTS + 1e-9, academic=True))
+    b = budget(a, profile)
+    if b["state"] == "over":
+        out.append(dict(label="Cost / year", short=b["over"], text=f"{b['over_text']} over budget",
+                        closable=None, academic=False))
     return out
 
 
-def score(program, profile, a):
-    """Fit score 0-100 and its parts. Each part is 0-1; 0.5 means 'just meets it' or 'not stated'."""
-    ielts = float(profile.get("ielts") or 0)
-    english = 0.5 if program.get("ielts_overall") is None else _clamp(0.5 + (ielts - program["ielts_overall"]))
-    if program.get("gpa_min") is not None and program.get("gpa_scale") and profile.get("gpa_scale"):
-        margin = profile["gpa"] / profile["gpa_scale"] - program["gpa_min"] / program["gpa_scale"]
-        academic = _clamp(0.5 + margin / 0.2)
-    else:
-        academic = 0.5
-    budget = float(profile.get("budget") or 0)
-    if a["tuition_twd"] is None:
-        money = 0.5
-    else:
-        money = _clamp(1.5 - a["cost_twd"] / budget) if budget else 0.0
-    days = a["days_left"]
-    time = 0.5 if days is None else 0.0 if days < 0 else _clamp(days / 180)
-    parts = {"English": english, "Academic": academic, "Budget": money, "Time": time}
-    return round(sum(WEIGHTS[k] * v for k, v in parts.items())), parts
-
-
 def decide(program, profile, scholarships, today):
-    """The decision for one program: the assess() result plus tier, rule, gaps, score and remark."""
+    """The result for one program (plain JSON-able dict; no Streamlit)."""
     a = system2.assess(program, profile, scholarships, today)
     missed = gaps(program, profile, a)
-    if a["days_left"] is not None and a["days_left"] < 0:
-        tier, rule = "Departed", "R0"
-    elif not missed:
-        tier, rule = ("Target", "R2") if a["safety_blockers"] else ("Safety", "R1")
-    elif len({g["group"] for g in missed}) <= 2 and all(g["closable"] for g in missed):
+    academic = [g for g in missed if g["academic"]]
+    if not missed and not a["safety_blockers"]:
+        tier, rule = "Safety", "R1"
+    elif not academic:
+        tier, rule = "Target", "R2"
+    elif all(g["closable"] for g in academic):
         tier, rule = "Target", "R3"
     else:
         tier, rule = "Dream", "R4"
-    fit, parts = score(program, profile, a)
-    if tier == "Departed":
-        remark = "Deadline has passed"
+
+    unstated = [label for key, label in KEY_FIELDS if program.get(key) is None]
+    days = a["days_left"]
+    if days is not None and days < 0:
+        status, detail = "CLOSED", f"Deadline {program['deadline']} has passed"
     elif missed:
-        first = {}  # one note per requirement: English shows the larger IELTS shortfall
-        for g in sorted(missed, key=lambda g: -g["short"]):
-            first.setdefault(g["group"], g["text"])
-        remark = " · ".join(first.values())
-    elif a["safety_blockers"]:
-        remark = ("IELTS not stated: check the official page" if "IELTS" in a["safety_blockers"][0]
-                  else "Cost not stated: check the official page")
+        status = "DELAYED"
+        detail = " · ".join(g["text"] for g in missed)
+        if unstated:
+            detail += " · not stated: " + ", ".join(unstated)
+    elif unstated:
+        status, detail = "CHECK OFFICIAL PAGE", "Not stated: " + ", ".join(unstated)
     else:
-        remark = "Meets every requirement"
-    return dict(**a, id=program["id"], tier=tier, rule=rule, rule_text=RULES[rule],
-                gaps=missed, fit=fit, parts=parts, remark=remark)
+        status, detail = "ON TIME", "Meets every requirement"
+
+    mark = {True: "✓", False: "✗", None: "not stated"}
+    return dict(
+        id=program["id"], school=program["school"], program=program["program"],
+        city=system2.city_name(program), city_code=program.get("city_code"), country=program.get("country"),
+        tier=tier, rule=rule, rule_text=RULES[rule],
+        checks=[dict(label=label, required=req, student=you, result=mark[ok]) for label, req, you, ok in a["checks"]],
+        gaps=missed, budget=budget(a, profile),
+        tuition_twd=a["tuition_twd"], living_twd=a["living_twd"], cost_twd=a["cost_twd"],
+        cost_basis=a["cost_basis"], rates=a["rates"], fx_as_of=config.FX_AS_OF,
+        deadline=program.get("deadline"), days_left=days,
+        status=status, status_detail=detail, unstated=unstated,
+        official_url=program.get("official_url"), last_verified=program.get("last_verified"), stale=a["stale"],
+        safety_blockers=a["safety_blockers"],
+    )
+
+
+def sort_key(d):
+    return (d["status"] == "CLOSED", TIER_ORDER.index(d["tier"]), d["deadline"] is None, d["deadline"] or "",
+            d["school"])
 
 
 def board(programs, profile, scholarships, today):
-    """Decisions for all programs, sorted: tier, then fit score (best first)."""
-    rows = [(p, decide(p, profile, scholarships, today)) for p in programs]
-    rows.sort(key=lambda r: (TIER_ORDER.index(r[1]["tier"]), -r[1]["fit"], r[0]["id"]))
-    return rows
+    """Results for a list of program records, in board order."""
+    return sorted((decide(p, profile, scholarships, today) for p in programs), key=sort_key)
 
 
-TIER_HELP = {
-    "Safety": "You meet every requirement.",
-    "Target": "Close: each gap can be closed, e.g. with one IELTS retake.",
-    "Dream": "Big gaps to close first.",
-    "Departed": "The deadline has passed.",
-}
+def match(profile, scholarships=None):
+    """The departure board for one student: MCP (date_tool.today, program_db.search_programs,
+    date_tool.days_until) + the rules above. No LLM.
+    Returns today, the search terms, whether anything matched, the rows, the records and the MCP trace."""
+    inputs = coordinator.match_inputs(profile)
+    schol = coordinator.load_scholarships() if scholarships is None else scholarships
+    today = date.fromisoformat(inputs["today"])
+    return dict(today=inputs["today"], countries=inputs["countries"], field=inputs["field"],
+                matched=inputs["matched"], rows=board(inputs["programs"], profile, schol, today),
+                programs={p["id"]: p for p in inputs["programs"]}, trace=inputs["trace"])
 
 
 def why(d):
-    """One plain sentence for the boarding pass: what the status means for this program."""
+    """One plain sentence for the details page."""
     text = d["rule_text"]
-    if d["gaps"]:
+    academic = [g for g in d["gaps"] if g["academic"]]
+    if academic:
         text += " Gaps: " + ", ".join(
-            f"{g['text']} ({'can be closed' if g['closable'] else 'big gap'})" for g in d["gaps"]) + "."
+            f"{g['text']} ({'can be closed' if g['closable'] else 'big gap'})" for g in academic) + "."
     return text
 
 
 # ---------------------------------------------------------------- the LLM explains, it doesn't decide
+# (prototype of Step 4 "Ask the advisor"; reworked in Step 4)
 def briefing_prompt(program, profile, d, today, lang):
     context, _ = system2.build_context([program], [])
-    checks = "\n".join(f"- {label}: required {req}, student {you}, "
-                       f"{'met' if ok else 'NOT met' if ok is False else 'not stated'}"
-                       for label, req, you, ok in d["checks"])
+    checks = "\n".join(f"- {c['label']}: required {c['required']}, student {c['student']}, "
+                       f"{'met' if c['result'] == '✓' else 'NOT met' if c['result'] == '✗' else 'not stated'}"
+                       for c in d["checks"])
     return f"""You are the "captain" of a study-abroad advisor: you explain one decision the decision
 model has already made. You do NOT make or change the decision.
 
 DECISION (final): {d['tier']} — rule {d['rule']}: {d['rule_text']}
+STATUS: {d['status']} — {d['status_detail']}
 REQUIREMENT CHECKS (computed, final):
 {checks}
 

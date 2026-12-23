@@ -154,6 +154,32 @@ def gather(user_id, question, fallback_profile, progress=None, limit=8):
     return _run(_gather(user_id, question, fallback_profile, progress or (lambda _text: None), limit))
 
 
+async def _match_inputs(profile):
+    """MCP calls for the departure board: today, the programs that fit the profile's
+    countries and field, and the days left to each deadline. No LLM."""
+    c = _Client()
+    try:
+        await c.open("date_tool", "program_db")
+        today = await c.tool("date_tool", "today")
+        countries, field = search_terms("", profile)
+        found = {}
+        for country in countries or [None]:
+            for p in await c.tool("program_db", "search_programs", country=country, field=field):
+                found.setdefault(p["id"], p)
+        programs, matched = list(found.values()), bool(found)
+        if not matched:  # nothing fits: list every program instead of an empty board
+            programs = await c.resource("program_db", "programs://all")
+        for p in programs:  # a deadline that is not stated yet has no countdown
+            p["days_left"] = await c.tool("date_tool", "days_until", date=p["deadline"]) if p.get("deadline") else None
+    finally:
+        await c.close()
+    return dict(today=today, countries=countries, field=field, programs=programs, matched=matched, trace=c.trace)
+
+
+def match_inputs(profile):
+    return _run(_match_inputs(profile))
+
+
 async def _profile_call(tool, **args):
     c = _Client()
     try:

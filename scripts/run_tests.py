@@ -95,14 +95,16 @@ def converse(case_id, case, mock):
                 t0 = time.time()
                 provider = "Mock (no API, UI test only)" if mock else PROVIDER
                 try:
-                    out = llm.chat(provider, MODEL, os.getenv("ATP_API_KEY", ""), TEMPERATURE, messages, system, mock_fn)
+                    out, usage = llm.chat_usage(provider, MODEL, os.getenv("ATP_API_KEY", ""), TEMPERATURE,
+                                                messages, system, mock_fn)
                 except Exception as e:  # report, never print the key
                     _raws.append({"mode": mode, "error": str(e)[:300]})
                     return None
-                _raws.append({"mode": mode, "output": out, "latency_s": round(time.time() - t0, 2)})
+                _raws.append({"mode": mode, "output": out, "latency_s": round(time.time() - t0, 2), **usage})
                 log({"time": datetime.now().strftime("%Y-%m-%d %H:%M:%S"), "mode": f"TEST {case_id} · {mode}",
                      "provider": provider, "model": MODEL, "temperature": TEMPERATURE, "system": "System 2",
-                     "input": messages[-1]["content"], "output": out, "latency_s": round(time.time() - t0, 2)})
+                     "input": messages[-1]["content"], "output": out, "latency_s": round(time.time() - t0, 2),
+                     **usage})
                 return out
 
             history = chat[-(MEMORY_N - 1):]
