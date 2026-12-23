@@ -2,6 +2,7 @@
 streamlit==1.68.0
 python-dotenv==1.2.4
 mcp==1.30.0   # official MCP SDK; FastMCP lives in 1.x (2.x renamed it)
+tiktoken==0.14.0   # scripts/measure_optimization.py only: local prompt-length count (not billing)
 # install only the one you use (not pinned: no installed copy was tested here):
 openai
 anthropic
