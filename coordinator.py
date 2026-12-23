@@ -112,6 +112,8 @@ def search_terms(question, profile):
     field = next((a for aliases in config.FIELD_ALIASES.values() for a in aliases if _in_text(a, q)), None)
     if field is None:
         field = profile.get("field") or None
+        if field and field.strip().lower() in ("any", "any program", "all", "open"):
+            field = None  # "Any" means every field, not a field called "any"
     return countries, field
 
 

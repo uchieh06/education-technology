@@ -487,7 +487,7 @@ h1, h2, h3 {font-family: var(--serif) !important; font-weight: 400 !important; l
 .fb-title .flap i {font-size:1.3rem; padding:4px 6px;}
 .fb-sub {display:block; margin-top:10px; font-family:'Inter','Noto Sans TC',sans-serif; font-size:.84rem; color:#C9CFDB;}
 .fb-clock {font-size:.72rem; letter-spacing:.16em; color:#9AA3B5; white-space:nowrap;}
-.fb-cols, .fb-row {display:grid; grid-template-columns: minmax(0,1fr) 128px 92px 120px 230px 52px; gap:16px; align-items:center;}
+.fb-cols, .fb-row {display:grid; grid-template-columns: 58px minmax(0,1fr) 76px 94px 40px 128px 196px 14px; gap:12px; align-items:center;}
 .fb-cols {background:#12161F; color:#8A93A6; font-family: var(--mono); font-size:.62rem; letter-spacing:.16em;
   padding:8px 22px; border-bottom:1px solid #2A3140;}
 .fb-cols span[title] {cursor:help;}
@@ -502,10 +502,10 @@ h1, h2, h3 {font-family: var(--serif) !important; font-weight: 400 !important; l
 [class*="st-key-flight_"] [data-testid="stButton"], [class*="st-key-flight_"] [data-testid="stButton"] button {width:100%; height:100%; opacity:0; cursor:pointer;}
 [data-testid="stVerticalBlock"]:has(> [data-testid="stLayoutWrapper"] > [class*="st-key-flight_"]) {gap:0;}
 [data-testid="stVerticalBlock"]:has(> [data-testid="stLayoutWrapper"] > [class*="st-key-flight_"]) > [data-testid="stElementContainer"] {margin:0;}
-.fb-dest {font-family:'Inter','Noto Sans TC',sans-serif; font-size:.98rem; font-weight:600; color:#FFFFFF; min-width:0;}
+.fb-dest {font-family:'Inter','Noto Sans TC',sans-serif; font-size:.95rem; font-weight:600; color:#FFFFFF; min-width:0; line-height:1.3;}
 .fb-dest small, .fb-gate small {display:block; font-weight:400; font-size:.78rem; color:#9AA3B5; white-space:nowrap;
   overflow:hidden; text-overflow:ellipsis; margin-top:3px;}
-.fb-gate {font-family:var(--mono); font-size:.8rem; letter-spacing:.06em;}
+.fb-gate {font-family:var(--mono); font-size:.74rem; letter-spacing:.04em;}
 .fb-gate small {font-family:'Inter','Noto Sans TC',sans-serif; letter-spacing:0;}
 .fb-fit {font-family:var(--mono); font-size:1.05rem; color:#F5C542;} .fb-fit small {font-size:.62rem; color:#7D869A;}
 .fb-rem {font-size:.84rem; color:#E9ECF2; line-height:1.35;}
@@ -513,8 +513,13 @@ h1, h2, h3 {font-family: var(--serif) !important; font-weight: 400 !important; l
 .sc {font-family:var(--mono); font-size:.68rem; letter-spacing:.1em; font-weight:600;}
 .sc-on {color:#5BD08A;} .sc-delayed {color:#F5C542;} .sc-check {color:#7FC4F0;} .sc-closed {color:#E07A6B;}
 .fb-budget {font-family:var(--mono); font-size:.76rem;}
+.fb-budget small {display:block; font-family:'Inter','Noto Sans TC',sans-serif; font-size:.72rem; color:#9AA3B5; margin-top:3px;}
+.fb-days {font-family:var(--mono); font-size:1rem; color:#F5C542;} .fb-days small {display:none;}
+@media (max-width: 900px) {.fb-days small {display:inline; font-size:.72rem; color:#9AA3B5;}}
+.fb-code .flap i {font-size:.78rem; padding:2px 3px;}
+.fb-gate .ns {color:#9AA3B5; font-size:.72rem;}
 .b-within {color:#5BD08A;} .b-over {color:#F08A7A;} .b-not_stated {color:#9AA3B5;}
-.fb-view {font-family:var(--mono); font-size:.68rem; letter-spacing:.1em; color:#7D869A; text-align:right; white-space:nowrap;}
+.fb-view {font-family:var(--mono); font-size:1.2rem; color:#7D869A; text-align:right;}
 .pill {display:inline-block; font-family:var(--mono); font-size:.66rem; font-weight:600; letter-spacing:.12em; padding:3px 8px; border-radius:3px; color:#fff;}
 .pill.t-safety {background:#2E7D4F;} .pill.t-target {background:#2F5DA8;} .pill.t-dream {background:#6B4FA0;} .pill.t-departed {background:#4A5160;}
 .t-departed .fb-dest, .t-departed .fb-rem {color:#7D869A;}
@@ -550,10 +555,11 @@ h1, h2, h3 {font-family: var(--serif) !important; font-weight: 400 !important; l
 .brief {background:var(--sheet); border-left:4px solid var(--gold); padding:12px 16px; border-radius:4px; font-size:.92rem; line-height:1.6;}
 @media (max-width: 900px) {  /* phone / narrow: school + status on top, what's missing and deadline below */
   .fb-cols {display:none;}
-  .fb-row {grid-template-columns: minmax(0,1fr) auto; grid-template-areas: "dest status" "budget budget" "rem rem" "gate gate"; row-gap:6px; column-gap:10px;}
-  .fb-dest {grid-area:dest;} .fb-status {grid-area:status; align-self:start;} .fb-rem {grid-area:rem;}
-  .fb-budget {grid-area:budget;}
-  .fb-gate {grid-area:gate; font-size:.72rem;} .fb-gate small {display:inline; margin-left:6px;}
+  .fb-row {grid-template-columns: auto minmax(0,1fr) auto; grid-template-areas: "code dest status" "code budget budget" "code rem rem" "code gate days";
+    row-gap:6px; column-gap:10px;}
+  .fb-code {grid-area:code; align-self:start;} .fb-dest {grid-area:dest;} .fb-status {grid-area:status; align-self:start;}
+  .fb-rem {grid-area:rem;} .fb-budget {grid-area:budget;} .fb-days {grid-area:days; font-size:.72rem; text-align:right;}
+  .fb-gate {grid-area:gate; font-size:.72rem;}
   .fb-view {display:none;}
   .fb-top {flex-direction:column; align-items:flex-start;}
   .fb-sec small {display:none;}
@@ -1152,8 +1158,8 @@ def log_dialog():
 # ---------------------------------------------------------------- sidebar = passport
 init_state()
 ss.setdefault("compare", False)
-ss.setdefault("view", "Chat" if st.query_params.get("c") else "Departure board")  # a chat link opens the chat
-ss.setdefault("briefing_asks", 0)
+# The old chat stays for comparison, behind Developer tools → Legacy chat (a chat link turns it on)
+ss.setdefault("legacy_chat", bool(st.query_params.get("c")))
 ss.setdefault("conv_id", uuid.uuid4().hex[:10])  # replaced by ?c= when a saved chat is reopened
 keep_state()
 open_profile_store()
@@ -1220,6 +1226,8 @@ with st.sidebar:
         )
 
     with st.expander("Developer tools", icon=":material/build:"):
+        st.toggle("Legacy chat", key="legacy_chat",
+                  help="The old chat version (one LLM call per question), kept for comparison.")
         log = ss.log
         results = [ss.get(f"res_{e['run']}", "Not reviewed") for e in log]
         avg = sum(e["latency_s"] for e in log) / len(log) if log else 0
@@ -1235,6 +1243,9 @@ with st.sidebar:
         with st.popover("MCP log", icon=":material/lan:", width="stretch"):
             last = next((m for m in reversed(ss.chat) if m.get("s2")), None)
             ctx = (last["s2"].get("ctx") or {}) if last else {}
+            if not ss.legacy_chat and ss.get("board_ctx"):  # the departure board's own MCP calls
+                ctx = {"trace": ss.board_ctx["trace"], "today": ss.board_ctx["today"], "profile_source": "check-in form",
+                       "data_info": {"file": "programs.json", "serving": "MCP program_db"}}
             if not ctx.get("trace"):
                 st.caption("No answer yet. The MCP calls behind the last answer will be listed here.")
             else:
@@ -1273,11 +1284,7 @@ with st.container(key="topbar"):
             f'<span class="tdate"><small>DATE</small>{ticket_date(TODAY)}</span>{demo_html(programs_are_demo())}{warn}</div>'
         )
     with top_r:
-        if ss.get("next_view"):
-            ss.view = ss.pop("next_view")
-        st.segmented_control("View", ["Departure board", "Chat"], key="view", label_visibility="collapsed",
-                             required=True)
-        if ss.view == "Chat":
+        if ss.legacy_chat:
             st.toggle("Compare with System 1", key="compare",
                       help="Also answer with the old System 1 path (single prompt, no date, 6-message memory).")
 
@@ -1322,7 +1329,6 @@ def plan_panel():
 
 
 # ---------------------------------------------------------------- departure board (decision model)
-LANGS = {"中文": "Traditional Chinese (繁體中文)", "English": "English"}
 CHECK_IN = ["gpa", "gpa_scale", "ielts", "ielts_low", "field", "countries", "budget"]
 
 
@@ -1354,10 +1360,10 @@ def check_in():
     for k in CHECK_IN:
         ss.setdefault(f"ci_{k}", ss[f"f_{k}"])
     st.html('<div class="hero ci-hero"><h1>' + ("Edit your details" if editing else "Where would you like to study next?")
-            + "</h1><p>Fill in your scores once. The board then lists every program in our database "
+            + "</h1><p>Fill in your scores once. The board then lists the programs in our database "
               "and shows how close you are to each one.</p></div>")
     with st.container(key="checkin"), st.form("checkin_form", border=False):
-        st.html('<div class="ci-top"><span>CHECK-IN · STEP 1 OF 1</span><span>TPE → ?</span></div>')
+        st.html('<div class="ci-top"><span>PASSPORT CHECK-IN</span><span>TPE → ?</span></div>')
         a, b = st.columns(2)
         a.number_input("GPA", 0.0, 5.0, step=0.1, key="ci_gpa")
         b.number_input("GPA scale (e.g. 4.3)", 1.0, 5.0, step=0.1, key="ci_gpa_scale")
@@ -1365,24 +1371,27 @@ def check_in():
         a.number_input("IELTS overall", 0.0, 9.0, step=0.5, key="ci_ielts")
         b.number_input("IELTS lowest band", 0.0, 9.0, step=0.5, key="ci_ielts_low")
         a, b = st.columns(2)
-        a.text_input("Program you want", key="ci_field", placeholder="e.g. MS Data Science, MBA")
+        a.text_input("Program you want", key="ci_field", placeholder="e.g. MS Data Science, MBA (empty = any)")
         b.text_input("Countries", key="ci_countries", placeholder="e.g. UK, Australia (or Any)")
         st.number_input("Budget per year in TWD (tuition + living)", 0, 10_000_000, step=50_000, key="ci_budget")
-        a, b = st.columns([1, 1] if editing else [1, 0.001])
-        a.form_submit_button("Show my board  →", type="primary", on_click=finish_check_in, width="stretch")
         if editing:
+            a, b = st.columns(2)
+            a.form_submit_button("Check in  →", type="primary", on_click=finish_check_in, width="stretch")
             b.form_submit_button("Cancel", on_click=lambda: ss.update(editing=False), width="stretch")
+        else:
+            st.form_submit_button("Check in  →", type="primary", on_click=finish_check_in, width="stretch")
     st.caption("No scores yet? Load a test profile in the sidebar to try the board.")
 
 
 def board_rows():
-    """The programs for this profile with their decisions. The MCP search runs again only
-    when the profile changes; the decisions are rules, so they cost nothing."""
+    """Rows from the decision model (decision.match: MCP + rules, no LLM). Runs again only
+    when the profile changes."""
     key = json.dumps(profile(), sort_keys=True, default=str)
     if ss.get("board_key") != key:
+        t0 = time.perf_counter()
         with st.spinner("Updating your board…"):
             result = decision.match(profile())
-        result["profile"] = profile()
+        result["profile"], result["seconds"] = profile(), round(time.perf_counter() - t0, 2)
         ss.board_all = not result["matched"]
         ss.board_ctx = result
         ss.board_programs = result["programs"]
@@ -1391,25 +1400,8 @@ def board_rows():
 
 
 def flaps(text, cls=""):
-    """Letters on split-flap tiles, like an airport departure board."""
+    """Letters on split-flap tiles (CSS only, no images or scripts)."""
     return f'<span class="flap {cls}">' + "".join(f"<i>{esc(c) if c != ' ' else '&nbsp;'}</i>" for c in text) + "</span>"
-
-
-@st.cache_data(show_spinner=False, max_entries=256)
-def captain_briefing(provider, model, temperature, lang, today_iso, program_json, profile_json):
-    """One LLM call per (program, profile, language, model), shared by every user with the
-    same inputs. A failed call raises, so it is never cached."""
-    program, prof, today = json.loads(program_json), json.loads(profile_json), date.fromisoformat(today_iso)
-    schol = coordinator.load_scholarships()
-    d = decision.decide(program, prof, schol, today)
-    e = run_and_log("Briefing", [{"role": "user", "content": f"Explain the decision for {program['school']}, "
-                                  f"{program['program']}."}],
-                    system=decision.briefing_prompt(program, prof, d, today, lang),
-                    mock=lambda: decision.mock_briefing(program, d), label="AI explanation")
-    if e is None:
-        raise RuntimeError("The model did not answer.")
-    text = e["output"].strip()
-    return {"text": text, "problems": decision.check_briefing(text, program, prof, schol, d, today)}
 
 
 @st.dialog("Program details", width="large")
@@ -1428,37 +1420,10 @@ def boarding_pass(pid):
             f'<div class="fit-sub">Status: {esc(d["status_detail"])} · Budget: {esc(d["budget"]["label"])}</div>'
             f'<div class="fit-note">Worked out by fixed rules from the official data and your scores '
             f'(rule {d["rule"]} of the decision model). No AI was used.</div></div>')
-    st.html('<div class="brief-h">EXPLAIN IN PLAIN WORDS <small>· AI, 1 call the first time, saved after that</small></div>')
-    left, right = st.columns([1, 2.2], vertical_alignment="center")
-    lang = left.segmented_control("Language", list(LANGS), default="English", key=f"blang_{pid}",
-                                  label_visibility="collapsed") or "English"
-    asked = ss.get(f"brief_{pid}_{lang}")
-    if not asked and right.button("Explain this result", icon=":material/chat_bubble:", key=f"brief_btn_{pid}_{lang}"):
-        ss[f"brief_{pid}_{lang}"] = asked = True
-        ss.briefing_asks += 1
-    if asked:
-        before = len(ss.log)
-        try:
-            with st.spinner("Writing the explanation…"):
-                b = captain_briefing(ss.provider, ss.model, ss.temperature, LANGS[lang], ctx["today"],
-                                     json.dumps(program, sort_keys=True, default=str),
-                                     json.dumps(ctx["profile"], sort_keys=True, default=str))
-        except Exception as e:  # not cached: the next click tries again
-            ss[f"brief_{pid}_{lang}"] = False
-            st.error(f"No explanation: {e}")
-            return
-        cached = len(ss.log) == before
-        st.html(f'<div class="brief">{md(b["text"])}</div>')
-        if b["problems"]:
-            st.html('<div class="bp-fail"><span class="redstamp">CHECK FAILED</span><ul>'
-                    + "".join(f"<li>{esc(x)}</li>" for x in b["problems"]) + "</ul></div>")
-        st.caption(("Saved explanation: no AI call. " if cached else "1 AI call. ")
-                   + ("Checked: numbers match the official data, no promises, same status as above."
-                      if not b["problems"] else "The status above stays as it is; only the wording failed a check."))
-    if st.button("Ask a follow-up question in chat", icon=":material/forum:", key=f"ask_{pid}"):
-        ss.next_view = "Chat"  # applied before the view switch is drawn (a widget key can't change after)
-        queue(f"Tell me about {program['program']} at {program['school']}.")
-        st.rerun()
+
+
+def money_short(twd):
+    return f"NT${twd / 1e6:.2f}M" if twd >= 1e6 else f"NT${twd / 1e3:.0f}K"
 
 
 def board_area():
@@ -1479,42 +1444,46 @@ def board_area():
     right.button("Edit my details", icon=":material/edit:", on_click=open_check_in, width="stretch")
     st.html(f'<div class="fb-top"><div><span class="fb-title">{flaps("DEPARTURES")}</span>'
             '<span class="fb-sub">Click a program to see the details and what to do next.</span></div>'
-            f'<span class="fb-clock">TODAY {ticket_date(TODAY)}</span></div>'
-            '<div class="fb-cols"><span>PROGRAM</span><span>DEADLINE</span><span>GATE</span>'
-            "<span>BUDGET</span><span>STATUS</span><span></span></div>")
+            f'<span class="fb-clock">TODAY {ticket_date(ctx["today"])}</span></div>'
+            '<div class="fb-cols"><span>CITY</span><span>PROGRAM</span><span>GATE</span><span>DEADLINE</span>'
+            '<span>DAYS</span><span title="Tuition + living cost per year vs. your budget. '
+            'Scholarships never count.">BUDGET ⓘ</span><span>STATUS</span><span></span></div>')
     if ss.board_all:
         st.info("No program in our database matches your program and countries, so every program is listed.")
-    tier = None
+    group = None
     for d in rows:
         p = ss.board_programs[d["id"]]
-        group = "CLOSED" if d["status"] == "CLOSED" else d["tier"]
-        if group != tier:
-            tier = group
-            count = sum(1 for x in rows if ("CLOSED" if x["status"] == "CLOSED" else x["tier"]) == tier)
-            help_text = decision.TIER_HELP.get(tier, "The deadline has passed.")
-            st.html(f'<div class="fb-sec"><span class="pill t-{tier.lower()}">{tier.upper()}</span>'
-                    f'<span>{esc(help_text)}</span><small>{count} program{"s" if count > 1 else ""}</small></div>')
-        if p.get("deadline"):
-            days = d["days_left"]
-            left_txt = "closed" if days < 0 else "today" if days == 0 else f"in {days} days"
-            gate = f'{ticket_date(p["deadline"])}<small>{left_txt}</small>'
-        else:
-            gate = 'Not published<small>check the official page</small>'
-        with st.container(key=f"flight_{p['id']}"):
+        g = "CLOSED" if d["status"] == "CLOSED" else d["tier"]
+        if g != group:
+            group = g
+            count = sum(1 for x in rows if ("CLOSED" if x["status"] == "CLOSED" else x["tier"]) == g)
+            st.html(f'<div class="fb-sec"><span class="pill t-{g.lower()}">{g.upper()}</span>'
+                    f'<span>{esc(decision.TIER_HELP.get(g, "The deadline has passed."))}</span>'
+                    f'<small>{count} program{"s" if count > 1 else ""}</small></div>')
+        days = d["days_left"]
+        days_txt = "—" if days is None else "closed" if days < 0 else "today" if days == 0 else str(days)
+        deadline = ticket_date(d["deadline"]) if d["deadline"] else '<span class="ns">NOT STATED</span>'
+        code = d["city_code"] or CITY_CODE.get(d["city"], d["city"][:3].upper())
+        basis = "tuition only" if d["living_twd"] is None else "tuition + living"
+        cost = f"{money_short(d['cost_twd'])}/yr · {basis}" if d["tuition_twd"] is not None else "check official page"
+        with st.container(key=f"flight_{d['id']}"):
             st.html(
                 f'<div class="fb-row t-{d["tier"].lower()}">'
-                f'<span class="fb-dest">{esc(p["school"])}<small>{esc(p["program"])} · {esc(system2.city_name(p))}, {esc(p["country"])}</small></span>'
-                f'<span class="fb-gate">{gate}</span>'
+                f'<span class="fb-code">{flaps(code)}</span>'
+                f'<span class="fb-dest">{esc(d["school"])}<small>{esc(d["program"])} · {esc(d["city"])}, {esc(d["country"] or "")}</small></span>'
                 f'<span class="fb-status"><span class="pill t-{d["tier"].lower()}">{d["tier"].upper()}</span></span>'
-                f'<span class="fb-budget b-{d["budget"]["state"]}">{esc(d["budget"]["label"])}</span>'
+                f'<span class="fb-gate">{deadline}</span>'
+                f'<span class="fb-days">{days_txt}{"<small> days left</small>" if days_txt.isdigit() else ""}</span>'
+                f'<span class="fb-budget b-{d["budget"]["state"]}">{esc(d["budget"]["label"])}<small>{esc(cost)}</small></span>'
                 f'<span class="fb-rem"><b class="sc sc-{d["status"].split()[0].lower()}">{esc(d["status"])}</b>'
                 f'<small>{esc(d["status_detail"])}</small></span>'
-                '<span class="fb-view">View →</span></div>')
-            if st.button(f"Open details: {p['school']}", key=f"open_{p['id']}"):
-                boarding_pass(p["id"])
-    calls = sum(1 for e in ss.log if e["mode"] == "Briefing")
-    st.html(f'<div class="fb-foot"><span>THIS BOARD USED 0 AI CALLS</span><span>EXPLANATIONS: {calls} AI CALL'
-            f'{"" if calls == 1 else "S"}</span><span>{"DEMO DATA" if programs_are_demo() else "OFFICIAL DATA · HUMAN-CHECKED"}</span></div>')
+                '<span class="fb-view">›</span></div>')
+            if st.button(f"Open details: {p['school']}", key=f"open_{d['id']}"):
+                boarding_pass(d["id"])
+    calls = [t for t in ctx["trace"] if "start" not in t.get("tool", "")]
+    st.html(f'<div class="fb-foot"><span>THIS BOARD USED 0 AI CALLS</span>'
+            f'<span>MCP: {len(calls)} CALLS · {len(ctx["trace"]) - len(calls)} SERVERS · {ctx["seconds"]:.1f} S</span>'
+            f'<span>{"DEMO DATA" if programs_are_demo() else "OFFICIAL DATA · HUMAN-CHECKED"}</span></div>')
     with st.expander("How is the status decided?"):
         st.markdown(
             "By fixed rules, not AI: the same scores always give the same board.\n\n"
@@ -1524,9 +1493,10 @@ def board_area():
             + f"\n\nA gap *can be closed* when IELTS (overall and lowest band) is at most "
             f"{config.IELTS_CLOSABLE_GAP:g} short, or GPA is at most {config.GPA_CLOSABLE_GAP_POINTS * 100:g} "
             "percentage points below (each GPA taken as a share of its own scale). The budget never decides "
-            "Target vs. Dream; it has its own column. Scholarships never count.\n\n"
+            "Target vs. Dream; it has its own column (tuition + living cost; scholarships never count).\n\n"
             "**Status** (the first that applies): CLOSED (deadline passed) · DELAYED (a requirement is not met) · "
             "CHECK OFFICIAL PAGE (IELTS, tuition or the deadline is not stated) · ON TIME.")
+
 
 
 # ---------------------------------------------------------------- chat
@@ -1581,7 +1551,7 @@ def chat_area():
 
 empty_state = not ss.chat and not ss.pending
 def page_layout():
-    if ss.view == "Departure board":
+    if not ss.legacy_chat:
         board_area()
         return None
     if ss.compare:  # full width for the two answers side by side
@@ -1595,7 +1565,7 @@ def page_layout():
 
 
 sent = page_layout()
-if not empty_state and ss.view == "Chat":
+if not empty_state and ss.legacy_chat:
     sent = message_box("bottom")  # pinned to the bottom once the conversation has started
 if sent:
     text = sent if isinstance(sent, str) else (sent.text or "")
