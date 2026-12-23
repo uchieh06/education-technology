@@ -19,6 +19,7 @@ from pathlib import Path
 import streamlit as st
 
 import config
+import advisor
 import coordinator
 import decision
 import llm
@@ -552,6 +553,12 @@ h1, h2, h3 {font-family: var(--serif) !important; font-weight: 400 !important; l
 .fit-bar {height:6px; background:#EEE7D8; border-radius:3px; overflow:hidden;}
 .fit-bar b {display:block; height:100%; background:var(--blue);}
 .fit-note {font-size:.76rem; color:var(--muted); margin-top:10px;}
+.adv {margin-top:8px;}
+.adv-h {display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-bottom:6px;}
+.adv-label {font-family:var(--mono); font-size:.66rem; letter-spacing:.14em; font-weight:600; color:#fff; background:var(--navy);
+  padding:3px 8px; border-radius:3px; margin-right:6px;}
+.adv-stamp {font-family:var(--mono); font-size:.6rem; letter-spacing:.1em; border:1.5px solid; border-radius:3px; padding:2px 6px;}
+.adv-stamp.s-pass {color:var(--green);} .adv-stamp.s-revised {color:var(--blue);} .adv-stamp.s-failed {color:var(--red);}
 .brief {background:var(--sheet); border-left:4px solid var(--gold); padding:12px 16px; border-radius:4px; font-size:.92rem; line-height:1.6;}
 @media (max-width: 900px) {  /* phone / narrow: school + status on top, what's missing and deadline below */
   .fb-cols {display:none;}
@@ -1421,6 +1428,61 @@ def boarding_pass(pid):
             f'<div class="fit-sub">Status {esc(d["status"])}: {esc(d["status_detail"])}</div>'
             f'<div class="fit-note">Worked out by fixed rules from the official data and your scores '
             f'(rule {d["rule"]} of the decision model). No AI was used.</div></div>')
+    advisor_panel(program, d, ctx["profile"], schol, today)
+
+
+ADVICE_LANGS = {"English": "English", "中文": "Traditional Chinese (繁體中文)"}
+STAMP_WORD = {"pass": "PASS", "revised": "REVISED", "failed": "FAILED"}
+
+
+def advisor_llm(mode, system, messages, mock):
+    """The model call for advisor.ask(): logged like every other call, with its token counts."""
+    e = run_and_log(mode, messages, system=system, mock=mock, label="Ask the advisor")
+    if e is None:
+        return None
+    return e["output"], {"input_tokens": e.get("input_tokens"), "output_tokens": e.get("output_tokens"),
+                         "usage_note": e.get("usage_note")}
+
+
+def advisor_panel(program, d, prof, schol, today):
+    """The only AI on the board: one click, one program, checked, then cached."""
+    pid = program["id"]
+    st.html('<div class="brief-h">ASK THE ADVISOR <small>· the only AI on this board · checked by Fact-check, '
+            'Feasibility and Guardrail · saved after the first answer</small></div>')
+    left, right = st.columns([1, 2.2], vertical_alignment="center")
+    lang = left.segmented_control("Language", list(ADVICE_LANGS), default="English", key=f"alang_{pid}",
+                                  label_visibility="collapsed") or "English"
+    rkey = f"advres_{pid}_{lang}"
+    if right.button("Ask the advisor", icon=":material/support_agent:", key=f"ask_{pid}_{lang}", type="primary"):
+        with st.spinner("The advisor is writing, then three agents check it…"):
+            ss[rkey] = advisor.ask(advisor_llm, program, prof, schol, d, today, ss.provider, ss.model,
+                                   ADVICE_LANGS[lang])
+    r = ss.get(rkey)
+    if not r:
+        return
+    stamps = " ".join(f'<span class="adv-stamp s-{v["status"]}">{a.upper()} · {STAMP_WORD[v["status"]]}'
+                      f'{" ×" + str(v["revisions"]) if v["revisions"] else ""}</span>'
+                      for a, v in r["verification"].items())
+    ok = all(v["status"] != "failed" for v in r["verification"].values())
+    label = ("AI ADVICE, CHECKED" if ok else "AI ADVICE · CHECK FAILED") + (" · CACHED" if r["cached"] else "")
+    st.html(f'<div class="adv"><div class="adv-h"><span class="adv-label">{label}</span>{stamps}</div>'
+            f'<div class="brief">{esc(r["text"]).replace(chr(10), "<br>")}</div></div>')  # HTML, not Markdown: no $ escaping
+    issues = [x for v in r["verification"].values() for x in v["issues"]]
+    if issues:
+        st.html('<div class="bp-fail"><span class="redstamp">CHECK FAILED</span><ul>'
+                + "".join(f"<li>{esc(x)}</li>" for x in issues) + "</ul></div>")
+    first = r.get("first") or {}
+    ft = first.get("tokens") or {}
+    first_txt = (f"{first.get('llm_calls')} AI call{'s' if first.get('llm_calls') != 1 else ''}, "
+                 f"{ft.get('input', 0):,} + {ft.get('output', 0):,} tokens, {first.get('seconds')} s")
+    if r["cached"]:
+        st.caption(f"Saved advice from {r['saved_at'].replace('T', ' ')}: 0 AI calls, 0 tokens, "
+                   f"{r['seconds'] * 1000:.0f} ms. The first answer took {first_txt}.")
+    else:
+        note = f" (tokens: {r['usage_note']})" if r.get("usage_note") else ""
+        st.caption(f"{first_txt}{note}. "
+                   + ("Saved: the same question for the same data is answered from the cache."
+                      if r.get("saved") else "Not saved, because a check failed: the next click asks again."))
 
 
 def money_short(twd):
@@ -1481,9 +1543,13 @@ def board_area():
                 f'<small>{esc(d["status_detail"])}</small></span>'
                 '<span class="fb-view">›</span></div>')
             if st.button(f"Open details: {p['school']}", key=f"open_{d['id']}"):
+                for k in [k for k in ss if str(k).startswith(f"advres_{d['id']}_")]:
+                    del ss[k]  # a fresh dialog shows the button again (a second click uses the cache)
                 boarding_pass(d["id"])
     calls = [t for t in ctx["trace"] if "start" not in t.get("tool", "")]
-    st.html(f'<div class="fb-foot"><span>THIS BOARD USED 0 AI CALLS</span>'
+    asked = sum(1 for e in ss.log if e["mode"].startswith("Advisor"))
+    st.html(f'<div class="fb-foot"><span>THIS BOARD USED 0 AI CALLS · ASK THE ADVISOR: {asked} AI CALL'
+            f'{"" if asked == 1 else "S"}</span>'
             f'<span>MCP: {len(calls)} CALLS · {len(ctx["trace"]) - len(calls)} SERVERS · {ctx["seconds"]:.1f} S</span>'
             f'<span>{"DEMO DATA" if programs_are_demo() else "OFFICIAL DATA · HUMAN-CHECKED"}</span></div>')
     with st.expander("How is the status decided?"):

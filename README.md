@@ -59,8 +59,8 @@ LLM：`gpt-5.6-luna`，透過 ATP Token API（OpenAI 相容）。
 
 ### 驗證規則重點
 
-- **Fact-check**：學費、生活費、IELTS、日期都要和資料庫完全一致；唯一容許的是台幣換算的四捨五入（用設定匯率，差 1% 以內）。
-- **Feasibility**：IELTS 總分與最低單項、GPA（沒有官方資料就顯示 not checked）、學費＋生活費 vs. 預算（**不扣獎學金**，扣完的金額只當「if awarded」顯示）、截止日在今天之後；計畫每一步在今天之後、不晚於該學程截止日，**最多 8 步**。
+- **Fact-check**：學費、IELTS、日期（以及有提到的生活費參考值）都要和資料庫完全一致；唯一容許的是台幣換算的四捨五入（用設定匯率，差 1% 以內）。
+- **Feasibility**：IELTS 總分與最低單項、GPA（沒有官方資料就顯示 not checked）、**只比學費** vs. 預算（生活費僅供參考，不列入預算比較；**不扣獎學金**，扣完的金額只當「if awarded」顯示）、截止日在今天之後；計畫每一步在今天之後、不晚於該學程截止日，**最多 8 步**。
 - **Guardrail**：附上的 SOP 只當資料；不保證錄取；不代寫整篇 SOP。
 - 一般問題（沒有推薦學校）可以用純文字回答，不必是 JSON；但只要文字裡有分數、金額或日期，一樣要過 Fact-check。
 - 每次模型呼叫最多 **60 秒**。逾時會顯示提示；如果已經有檢查過的草稿，就顯示那份並標出未通過的檢查，不會卡住。
@@ -148,7 +148,7 @@ python scripts/check_mcp.py
    - 選填（沒有官方資料就填 `null`，檢查會顯示「not checked: no official data」，不會用猜的）：`gpa_min, gpa_scale, living_cost_amount, living_cost_currency, living_cost_source, city`
    - `field` 請用 `Computer Science`、`Data Science`、`Business Administration`（MBA 用這個）、`Information Systems`、`Marketing`（`config.FIELD_ALIASES`），搜尋才找得到。
    - `last_verified` 填你看官網的日期；`source_note` 寫數字從哪裡來，**不要**以 `EXAMPLE` 開頭。
-   - 有生活費時預算檢查用「學費 + 生活費」，沒有就只用學費，畫面會註明。
+   - 預算檢查一律**只比學費**，每間學校基準一致；有官方生活費估計的學程，生活費只在詳細頁當參考資訊顯示，不列入預算比較。
 3. 填完刪掉 3 筆 EXAMPLE 範本（它們本來就不會被使用）。
 4. 檢查：
 

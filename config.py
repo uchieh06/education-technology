@@ -47,6 +47,11 @@ IELTS_CLOSABLE_GAP = 0.5
 # 5% (that would be 74% x 0.95 = 70.3%).
 GPA_CLOSABLE_GAP_POINTS = 0.05
 
+# Version of the decision rules and the advice prompt. Part of every "Ask the advisor" cache key
+# (advisor.cache_key): add 1 by hand whenever a rule or the prompt changes, and old cached advice
+# is no longer used.
+RULES_VERSION = 1
+
 # How a free-text field ("MS Data Science", "MBA") maps to the canonical
 # "field" values used in programs.json.
 FIELD_ALIASES = {

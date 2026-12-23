@@ -180,19 +180,5 @@ class BoardOverMCP(unittest.TestCase):
                 self.assertTrue({"today", "search_programs"} <= tools)
 
 
-class Briefing(unittest.TestCase):
-    def test_other_tier_word_is_caught(self):
-        p = PROGRAMS["AU-ADL-MDS"]
-        d = decision.decide(p, P2, [], TODAY)  # Target
-        problems = decision.check_briefing("This is a Safety choice for you [1].", p, P2, [], d, TODAY)
-        self.assertTrue(any("Safety" in x for x in problems))
-
-    def test_wrong_ielts_number_is_caught(self):
-        p = PROGRAMS["AU-ADL-MDS"]
-        d = decision.decide(p, P2, [], TODAY)
-        problems = decision.check_briefing("It is Target: you need IELTS 7.5 [1].", p, P2, [], d, TODAY)
-        self.assertTrue(any("7.5" in x for x in problems))
-
-
 if __name__ == "__main__":
     unittest.main()

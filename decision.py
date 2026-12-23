@@ -24,7 +24,6 @@ Order: Safety, Target, Dream; within a tier the nearest deadline first and progr
 without a deadline last; CLOSED programs at the very end.
 """
 
-import re
 from datetime import date
 
 import config
@@ -169,54 +168,3 @@ def why(d):
         text += " Gaps: " + ", ".join(
             f"{g['text']} ({'can be closed' if g['closable'] else 'big gap'})" for g in academic) + "."
     return text
-
-
-# ---------------------------------------------------------------- the LLM explains, it doesn't decide
-# (prototype of Step 4 "Ask the advisor"; reworked in Step 4)
-def briefing_prompt(program, profile, d, today, lang):
-    context, _ = system2.build_context([program], [])
-    checks = "\n".join(f"- {c['label']}: required {c['required']}, student {c['student']}, "
-                       f"{'met' if c['result'] == '✓' else 'NOT met' if c['result'] == '✗' else 'not stated'}"
-                       for c in d["checks"])
-    return f"""You are the "captain" of a study-abroad advisor: you explain one decision the decision
-model has already made. You do NOT make or change the decision.
-
-DECISION (final): {d['tier']} — rule {d['rule']}: {d['rule_text']}
-STATUS: {d['status']} — {d['status_detail']}
-REQUIREMENT CHECKS (computed, final):
-{checks}
-
-Write 90-140 words in {lang}, plain text, no headings:
-1. One sentence: the tier and the main reason, following the checks above exactly (met, not met or not stated,
-   said in {lang}).
-2. The one or two most useful next steps (e.g. which IELTS band to raise, what to confirm on the official page).
-Rules: use only numbers from the checks, the profile and CONTEXT; never call this program any other tier
-(Safety / Target / Dream); never promise admission; cite the program as [1]. Today is {today.isoformat()}.
-
-STUDENT PROFILE:
-{system2.profile_text(profile)}
-
-CONTEXT:
-{context}"""
-
-
-TIER_WORD = re.compile(r"\b(Safety|Target|Dream)\b")
-
-
-def check_briefing(text, program, profile, scholarships, d, today):
-    """Rules over the explanation: numbers from the DB (Fact-check), no admission
-    promise (Guardrail), and no tier other than the decision's."""
-    draft = {"answer": text, "programs": [], "plan": [], "checklist": [], "plain_text": True}
-    problems = system2.fact_check(draft, {program["id"]: program}, [program], profile, scholarships, 1, today)
-    problems += system2.guardrail("", draft)[0]
-    other = sorted({w for w in TIER_WORD.findall(text) if w != d["tier"]})
-    if other:
-        problems.append(f"Calls the program {', '.join(other)}, but the decision is {d['tier']}.")
-    return problems
-
-
-def mock_briefing(program, d):
-    """Stand-in text for the Mock provider."""
-    gap = f" The gap to close: {d['gaps'][0]['label']}." if d["gaps"] else ""
-    return (f"[Mock briefing] {program['school']} is {d['tier']} for you: {d['rule_text']}{gap} "
-            f"Check the official page before you apply [1].")
