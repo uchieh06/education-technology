@@ -22,6 +22,7 @@ After = the **departure board**: matching, tiers, deadlines and the plan come fr
 | --- | --- | --- | --- | --- | --- |
 | **See recommended schools** | Before: ask the chat (L6, L1, C1 Q1; n = 9) | 1 per question | **40.6** (22.4–63.9) ¹ | 1,408 / 1,741 | 1,381 / 1,737 |
 | | After: departure board (P1–P4; n = 12) | **0** | **2.2** (1.9–3.3) | 0 | 0 |
+| | After + MCP session reuse (Step 4.5, P2; n = 3) ³ | **0** | **0.063** (0.058–0.064) | 0 | 0 |
 | **Ask the advisor, first click** | After (P1, P2 on Adelaide; n = 6) | **1** (1–2) ² | **13.5** (11.1–19.9) | 2,727 (640–9,788) / 184 (177–402) | 628 (613–1,438) / 180 (173–345) |
 | **Ask the advisor, second click (cache)** | After (n = 6) | **0** | **< 0.001** | 0 | 0 |
 | **A 5-question conversation (C1)** | Before: 5 chat questions (n = 3) | **5** | **116.7** (83.6–140.9) | 8,240 (8,083–12,448) / 3,325 (3,287–3,424) | 8,035 (7,878–8,100) / 2,978 (2,952–3,122) |
@@ -29,13 +30,14 @@ After = the **departure board**: matching, tiers, deadlines and the plan come fr
 
 ¹ Includes 2 runs of L1 that hit the 60 s timeout and got **no answer**. Over answered questions only: 37.7 s (22.4–49.1).
 ² One draft was sent back once by Guardrail (a false positive, see section 4), so that click used 2 calls.
+³ Every load after the first one in a running app. The first load after the app starts still starts the servers: 2.22 s (2.17–2.29). See section 6.
 
 ### In one line (for a slide)
 
 | | Chat version | Departure board |
 | --- | --- | --- |
 | LLM calls to see recommended schools | 1 per question | **0** |
-| Time to see recommended schools | ≈ 40 s (2 of 9 timed out) | **≈ 2 s** |
+| Time to see recommended schools | ≈ 40 s (2 of 9 timed out) | **≈ 2 s** without reuse · **≈ 0.06 s** with MCP session reuse (the first load after the app starts: ≈ 2.2 s) |
 | LLM calls for advice on one school | 1 per question, every time | **1 the first time, 0 after (cache)** |
 | LLM calls for a 5-question session | 5 | **≤ 2** (only if "Ask the advisor" is pressed) |
 
@@ -101,27 +103,44 @@ What we observed:
 - **Timing scope**: chat and advisor times are measured on the pipeline functions themselves (`scripts/run_tests.converse`, `advisor.ask`), not in the browser. The page redraw adds about 1–2 s in the app.
 - **Repeats**: 3 per scenario. Enough to show the spread, not enough for statistics.
 
-## 6. Step 4.5: reusing the MCP servers (branch `mcp-reuse`)
+## 6. MCP session reuse (Step 4.5)
 
-Each MCP server is started once per app process. Its stdio session is kept open and reused by every later request (`coordinator._Pool`; switch: `config.MCP_REUSE`, or env `MCP_REUSE=0`).
-- A server that dies is started again and the request is retried once.
-- If the shared sessions fail completely, the app falls back to starting servers per request.
-- The MCP log shows "start + initialize" or "session reused" for every request.
+**Before**: every request started its MCP servers over stdio, then closed them.
+**After**: each server is started **once per app process**, and its stdio session is kept open for every later request (`coordinator._Pool`).
+- **On/off switch**: `config.MCP_REUSE`, or the environment variable `MCP_REUSE=0`.
+- **Recovery**: a server that dies is started again and the request is retried once.
+- **Fallback**: if the shared sessions fail completely, the app goes back to starting servers per request.
+- **MCP log**: says "start + initialize" or "session reused" for every request.
+- **No stale data**: the servers read their files on every call, so a reused session always returns current data.
 
-`python scripts/measure_mcp_reuse.py` (no LLM; 3 runs each; median, with min–max):
+`python scripts/measure_mcp_reuse.py` (no LLM; 3 runs each; **median (min–max)**; raw data `logs/mcp_reuse_measure.json`):
 
-| Task | Per request (before) | Shared, first request of a fresh app | Shared, reused |
+| Task | Cold: servers started per request (before) | Shared: first request after the app starts | Shared: reused |
 | --- | --- | --- | --- |
-| Board: see recommended schools (2 servers) | 2.46 s (2.42–2.81) | 2.22 s (2.17–2.29) | **0.063 s** (0.058–0.064) |
+| Board: see recommended schools (2 servers) | 2.46 s (2.42–2.81) | **2.22 s** (2.17–2.29) | **0.063 s** (0.058–0.064) |
 | Legacy chat question, MCP part only (3 servers) | 3.66 s (3.58–3.67) | 3.20 s (3.10–3.22) | **0.052 s** (0.048–0.056) |
 | Load the student profile (1 server) | 1.16 s (1.16–1.16) | 1.06 s (1.05–1.25) | **0.005 s** (0.005–0.006) |
 
-Stability checks (`tests/test_mcp_pool.py`, full suite run 3 times in a row: 65/65 each time):
-- Same board as with per-request servers.
-- One process per server after many requests.
-- 4 threads × 5 requests at once.
-- A killed server is started again inside the pool (no fallback needed).
-- Profile writes are seen by the next read.
-- The per-request fallback works when the pool can't start.
-- No server processes are left after the process exits.
+- **The first request after the app starts still takes about 2.2 s for the board**, because the servers have to start. After that, every request reuses them, about 40× faster for the board.
+- In the browser: board 1.5 s the first time, then 0.1–0.2 s when switching students. That includes the page redraw.
 
+**Two problems found and fixed during development**
+
+| Problem | Fix | Test |
+| --- | --- | --- |
+| **The retry went to a connection that was closing.** After a server was killed, the first request failed, but the old session was still shutting down and not yet marked dead. The retry was queued to it and failed too, so the app fell back to per-request servers instead of recovering. | The session is marked dead the moment a request fails, before it closes, so the retry starts a new server. | `tests/test_mcp_pool.py::Pool::test_killed_server_is_started_again` (checks the board is the same, the app is still in reuse mode, and there is exactly one program_db process) |
+| **The restart did not appear in the MCP log.** The trace showed "session reused" although program_db had just been started again. | A request now reports whether its server had to be restarted, and the trace gets a "start + initialize · restarted after the session failed" row. | `tests/test_mcp_pool.py::Pool::test_killed_server_is_started_again` (checks the restart row), `::Pool::test_started_once_then_reused` |
+
+**Stability**: `tests/test_mcp_pool.py`, 7 tests. The full suite was run 3 times in a row and passed 65/65 each time.
+
+| Check | Test |
+| --- | --- |
+| Same board as with per-request servers | `test_same_board_as_per_request_servers` |
+| Started once, then "session reused" | `test_started_once_then_reused` |
+| One process per server after many requests | `test_one_process_per_server` |
+| A killed server is started again inside the pool | `test_killed_server_is_started_again` |
+| 4 threads × 5 requests at once, all correct | `test_concurrent_requests_from_threads` |
+| A profile write is seen by the next read | `test_profile_writes_are_seen_by_the_next_read` |
+| Falls back to per-request servers if the pool can't start | `test_falls_back_to_per_request_servers_when_the_pool_fails` |
+
+No server processes are left after the app exits.
