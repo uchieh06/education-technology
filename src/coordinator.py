@@ -32,7 +32,7 @@ from mcp.client.stdio import stdio_client
 
 import config
 
-SERVERS = {name: config.ROOT / "mcp_servers" / f"{name}.py" for name in ("program_db", "student_profile", "date_tool")}
+SERVERS = {name: config.SRC_DIR / "mcp_servers" / f"{name}.py" for name in ("program_db", "student_profile", "date_tool")}
 TIMEOUT_S = 45
 
 

@@ -29,7 +29,7 @@ import system2
 try:  # read API keys from a .env file if present
     from dotenv import load_dotenv
 
-    load_dotenv()
+    load_dotenv(config.ROOT / ".env")
 except ImportError:
     pass
 
@@ -78,7 +78,7 @@ PROFILES = {
     ),
 }
 
-LOG_FILE = Path("logs/runs.jsonl")
+LOG_FILE = config.ROOT / "logs" / "runs.jsonl"
 
 
 # ---------------------------------------------------------------- state

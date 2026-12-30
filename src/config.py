@@ -2,7 +2,8 @@
 
 from pathlib import Path
 
-ROOT = Path(__file__).parent
+SRC_DIR = Path(__file__).resolve().parent  # src/: the Python code
+ROOT = SRC_DIR.parent  # project root: data/, logs/, .env
 DATA_DIR = ROOT / "data"
 
 # ----------------------------------------------------------------------------
