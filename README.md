@@ -1,208 +1,269 @@
-# Study Abroad Pathway Advisor — System 2 (with System 1 baseline)
+# Study Abroad Pathway Advisor — v2.1 Departure Board
 
-AI 語言模型系統整合 · 第 11 組 · 期末專題
+**AI Language Model System Integration · Group 11 · Final project**
 
-一個幫學生規劃碩士申請的 AI 顧問：**每個回答在學生看到之前都先經過檢查**，每個推薦的學程都附上**官網連結**，讓學生自己確認。
+An advisor that helps Taiwanese students plan master's applications abroad. Students enter their scores once ("Check in"). An airport-style **departure board** then lists every matching program, with its tier, budget fit, deadline countdown and status, all computed by **MCP servers + rules, without an LLM**. The LLM is called only when a student presses **Ask the advisor** on one program. That advice is checked by three verification agents before it is shown, and then cached.
 
-System 2 用 **MCP server**（學程資料庫、學生檔案、日期工具）提供資料，再由三個**規則式驗證 agent**（Fact-check、Feasibility、Guardrail）檢查模型的回答。期中的 System 1（天真版：一個 prompt、一次呼叫、沒有資料來源）保留在「Compare with System 1」開關裡，可以並排比較。
+> **中文摘要**：協助台灣學生規劃海外碩士申請的顧問。學生填一次成績後，機場出發看板會列出符合的學程，以及每個學程的分級、預算、截止日倒數和狀態。這些全部由 MCP server 和規則計算，不呼叫 LLM。只有按「Ask the advisor」時才呼叫一次 LLM，建議會先經過三個驗證 agent 檢查才顯示，之後存進快取。
 
-## 問題
+| Version | What changed | Git tag |
+| --- | --- | --- |
+| v1.0 | Final demo (18 Dec 2026): chat version of System 2, one LLM call per question | `v1.0-demo` |
+| v2.0 | Redesign after the review: departure board + rule-based decision model; the chat kept as *Legacy chat* | `v2.0-board` |
+| **v2.1** | MCP servers started once and their sessions reused: board load 2.46 s → 0.063 s | `v2.1-mcp-reuse` |
 
-| 痛點 | 會出什麼錯 |
+---
+
+## 1. Project Overview & Core Pain Points
+
+| Pain point | What goes wrong |
 | --- | --- |
-| 資訊分散 | 入學要求、學費、截止日散在各校網站，而且每年都會變。 |
-| 不知道自己缺什麼 | 學生漏掉考試分數、先修課或申請文件。 |
-| AI 的回答不可信 | 在我們的 System 1 測試中，模型的回答流暢又有自信，但 5 次裡錯了 4 次。 |
+| Scattered information | Entry requirements, tuition and deadlines sit on separate school websites and change every year. |
+| Students don't know what they are missing | Test scores, prerequisites or documents are missed. |
+| AI answers can't be trusted | In our System 1 tests the model sounded fluent and confident but was wrong in 4 of 5 cases: invented numbers, a "Safety" school the student did not qualify for, plans that started in the past. |
+| Chat is expensive | Every question costs an LLM call (about 40 s for a recommendation), even when the answer can be computed from data. This was the reviewers' main comment on v1. |
 
-- **主要使用者**：申請海外碩士的台灣學生
-- **次要使用者**：需要快速、已檢查過的初稿的留學顧問
+**Target users**
+- *Primary*: Taiwanese students applying for master's programs abroad.
+- *Secondary*: study-abroad advisors who need a quick, already-checked first draft.
 
-### KPI 目標
+**KPIs**
 
-| KPI | 目標 |
+| KPI | Target | How v2.1 meets it |
+| --- | --- | --- |
+| Facts consistent with official pages | ≥ 95% | Every number comes from `data/programs.json`: 11 programs, each checked by hand against its official page, with `last_verified`. Fact-check sends back any figure in the advice that does not match. |
+| Claims with a source | 100% | Every program shows its official link and verification date; the advice must cite it. |
+| "Safety" schools the student really qualifies for | 100% | Safety is decided by a rule (all requirements stated and met, tuition within budget), the same rule as the Feasibility agent. Tested on 4 students × 11 programs. |
+| Plans that start from today | 100% | The plan is counted back from each deadline by rules; no step is earlier than today (date from the `date_tool` MCP server). |
+| Programs with an official link | 100% | Required field in every record. |
+| Response time | < 20 s | Board: **0.06 s** (first load after the app starts: 2.2 s). Ask the advisor: 13.5 s median the first time, < 1 ms from the cache. |
+
+> **中文摘要**：
+> - **痛點**：資訊分散、學生不知道自己缺什麼、AI 回答不可信（System 1 測試 5 次錯 4 次）、聊天室每題都要呼叫 LLM，成本高（這是評審對 v1 的主要意見）。
+> - **使用者**：申請海外碩士的台灣學生，以及需要已檢查初稿的留學顧問。
+> - **KPI**：表格右欄說明 v2.1 用什麼機制達成。實測回應時間：看板 0.06 秒，Ask the advisor 第一次約 13.5 秒，快取不到 1 毫秒。
+
+---
+
+## 2. System Architecture & MCP Components
+
+### 2.1 Architecture (poster version, 18 Dec 2026)
+
+![System architecture, poster version (18 Dec 2026)](docs/architecture_poster.png)
+
+The poster shows the **v1 chat flow**:
+1. The student asks in the chat.
+2. The Agent Coordinator (MCP client) gathers data from the MCP servers.
+3. The Advisor Agent (LLM) drafts an answer.
+4. Fact-check, Feasibility and Guardrail all have to pass. A failing draft goes back to the Advisor, at most 2 times.
+
+### 2.2 What changed after 18 Dec: the Departure Board (v2.0 / v2.1)
+
+```
+Student ─ Check in (passport form)
+   │
+   ▼
+Streamlit UI (src/app.py)
+   ├─ Departure board ── decision.match() ── Decision model (rules, no LLM)
+   │                         │                tier R1–R4 · status code · budget column · order
+   │                         ▼ MCP (stdio)
+   │                   Agent Coordinator (src/coordinator.py, MCP client)
+   │                     each server started once and reused; restarted if it dies;
+   │                     falls back to per-request servers if sharing fails
+   │                         │
+   │           program_db · date_tool · student_profile   (3 MCP servers)
+   │
+   ├─ Program details ── Ask the advisor (src/advisor.py) ── the ONLY LLM call
+   │                       Advisor draft ─▶ Fact-check · Feasibility · Guardrail
+   │                             ▲              │ fail → revise (max 2)
+   │                             └──────────────┘
+   │                       passed advice is cached (data/advice_cache.json)
+   │
+   ├─ My plan ── src/planner.py (rules, no LLM): steps counted back from each deadline
+   │
+   └─ Developer tools → Legacy chat: the v1 chat flow of the poster, kept for comparison
+```
+
+| | v1 (poster) | v2.1 |
+| --- | --- | --- |
+| Main screen | Chat | Departure board + program details + My plan |
+| Who decides the tier | The LLM, checked by Feasibility | **Rules** (`src/decision.py`); the LLM only explains |
+| LLM calls to see recommendations | 1 per question | **0** |
+| Advice on one program | 1 call every time | 1 call the first time, **0 from the cache** |
+| MCP servers | Started for every request | Started once per app process, sessions reused |
+| Budget basis | Tuition + living cost where known | **Tuition only** for every program (living cost shown as reference) |
+| Chat | Main feature | *Legacy chat* in Developer tools |
+
+Measured results are in [docs/optimization_results.md](docs/optimization_results.md):
+- Recommendations: about 40 s → 0.06 s, with 0 LLM calls.
+- A 5-question session: 5 LLM calls → at most 2.
+
+**Decision model** (`src/decision.py`; thresholds in `src/config.py`)
+
+| Rule | When | Tier |
+| --- | --- | --- |
+| R1 | Every requirement stated and met, tuition within budget | Safety |
+| R2 | Every academic requirement met, but over budget or IELTS / tuition not stated | Target |
+| R3 | An academic gap that can be closed: IELTS ≤ 0.5 short; GPA ≤ 5 percentage points of its scale below | Target |
+| R4 | A bigger academic gap | Dream |
+
+- **Status** (the first that applies): CLOSED (deadline passed) → DELAYED (a requirement not met, with by how much) → CHECK OFFICIAL PAGE (IELTS, tuition or deadline not stated) → ON TIME.
+- **Budget** has its own column, because the tier ignores cost: ✓ within budget / ✗ n% over / ? not stated.
+
+> **中文摘要**：
+> - 海報上是 v1 的聊天流程：Advisor 起草，三個驗證 agent 檢查，不通過最多退回 2 次。
+> - 12/18 之後改成出發看板：分級、狀態、預算、截止日由規則式 decision model 計算，不呼叫 LLM；LLM 只在 Ask the advisor 時解釋並給建議。
+> - MCP server 改成只啟動一次並重用連線，預算一律只比學費。聊天室保留成 Developer tools 裡的 Legacy chat。
+
+### 2.3 MCP servers (`src/mcp_servers/`, official MCP SDK `mcp` 1.30.0, FastMCP, stdio)
+
+| Server | Tools | Resources | Prompts |
+| --- | --- | --- | --- |
+| `program_db` | `search_programs(country, field, max_tuition)` (`max_tuition` in TWD per year) · `get_program(program_id)` | `programs://all` (every record, JSON) · `programs://info` (which file is served, real or demo, and record counts) | None |
+| `student_profile` | `get_profile(user_id)` · `update_profile(user_id, fields)` (incl. the My plan `plan` field) · `save_conversation(user_id, conversation_id, title, messages)` · `list_conversations(user_id)` · `get_conversation(user_id, conversation_id)` | None | None |
+| `date_tool` | `today()` · `days_until(date)` | None | None |
+
+- **None of the servers define MCP prompts.** Prompts live in the client code (`src/advisor.py`, `src/system2.py`).
+- The servers are **started by the client over stdio**. You do not start them yourself (see section 3).
+- They read their files on every call, so a reused session never serves stale data.
+- The **Scholarship DB is not an MCP server.** It is fictional demo data (`data/scholarships_demo.json`) read directly. It is only shown as "if awarded" and never affects a tier or the budget. The poster marks it "DEMO · MCP next".
+
+> **中文摘要**：三個 MCP server 的 Tools 和 Resources 如上表。**三個都沒有定義 Prompts**，prompt 寫在 client 端的程式裡。Server 由 client 透過 stdio 自動啟動，每次呼叫都會重新讀檔。獎學金資料是 demo，不經過 MCP，也不影響分級和預算。
+
+### 2.4 External data
+
+| Source | Used for |
 | --- | --- |
-| 事實與官網一致的比例 | ≥ 95% |
-| 有附來源的陳述 | 100% |
-| 學生真的符合條件的「Safety」學校 | 100% |
-| 從今天開始的計畫 | 100% |
-| 附官網連結的學程 | 100% |
-| 回應時間 | < 20 秒 |
+| **Official university pages** | The source of every record in `data/programs.json`: IELTS, GPA where stated, tuition, deadline, intake, official link. Checked by hand; each record keeps `last_verified` and a `source_note`. Data older than 30 days is flagged in the UI and by `scripts/check_programs.py`. |
+| **ATP Token API** (OpenAI-compatible, model `gpt-5.6-luna`) | The LLM behind Ask the advisor and Legacy chat. The key is read from `.env` (`ATP_API_KEY`) and is never written to code, logs or the repository. |
+| Exchange rates | A fixed table in `src/config.py` (`FX_TO_TWD`, `FX_AS_OF`), not live rates. The rate used is shown next to every conversion. |
 
-## 系統架構
+> **中文摘要**：學程資料全部來自各校官網，人工核對並記錄核對日期，超過 30 天會提醒。LLM 用 ATP Token API（`gpt-5.6-luna`），key 只放在 `.env`，不進程式碼、log 或 repo。匯率是 config 裡的固定表。
 
-```
-學生 → Streamlit 介面 → Agent Coordinator（MCP client）
-                              │
-              Advisor Agent ──草稿──▶ Fact-check · Feasibility · Guardrail
-                    ▲                         │ 不通過 → 退回修正（最多 2 次）
-                    └─────────────────────────┘
-                              │ 透過 MCP 呼叫 tool（stdio）
-          Program DB · Student Profile · Date tool（MCP server）
-          Scholarship DB（目前是 MOCK，不經過 MCP）
-```
+### 2.5 Multi-agent design
 
-| 元件 | 類型 | Tools / Resources | 狀態 | 檔案 |
-|---|---|---|---|---|
-| Agent Coordinator | MCP client | – | 每次提問啟動下面三個 server（stdio），透過 MCP 呼叫 tool；不通過的草稿退回 Advisor | `coordinator.py` |
-| Advisor Agent | Agent（LLM） | – | ATP Token · `gpt-5.6-luna`，起草分級學校、每月計畫與 SOP 回饋，回傳 JSON | `system2.py`、`llm.py` |
-| Fact-check | Agent（規則） | – | 回答裡的分數、學費、日期都要和資料庫一致 | `system2.py` |
-| Feasibility | Agent（規則） | – | 依今天日期檢查分數、預算、截止日與計畫 | `system2.py` |
-| Guardrail | Agent（規則） | – | 擋 prompt injection、保證錄取、代寫 SOP | `system2.py` |
-| `program_db` | **真的 MCP server**（FastMCP、stdio） | `search_programs`、`get_program`；resource `programs://all`、`programs://info` | 資料來自 `data/programs.json`，還沒有真實資料時改用 demo 檔 | `mcp_servers/program_db.py` |
-| `student_profile` | **真的 MCP server** | `get_profile`、`update_profile` | 存在 `data/profiles.json`（不進 git），重新整理或下次開啟都還在 | `mcp_servers/student_profile.py` |
-| `date_tool` | **真的 MCP server** | `today`、`days_until` | 伺服器的真實日期 | `mcp_servers/date_tool.py` |
-| Scholarship DB | **MOCK** | – | 虛構 demo 資料、一般 Python 讀檔，不經過 MCP；畫面上只有獎學金旁邊標「DEMO DATA」，而且**不算進預算檢查** | `data/scholarships_demo.json` |
+| Agent | Type | Job |
+| --- | --- | --- |
+| **Advisor** | LLM | Writes short advice for one program (how to close the gaps, what to confirm). It gets the board's tier and ✓ / ✗ as final. |
+| **Fact-check** | Rules | Every score, fee and date must match the database, the profile or a TWD conversion at the configured rate. |
+| **Feasibility** | Rules | No other tier may be named. Every "meets / below / within budget" claim about IELTS, the lowest band, GPA or the budget must match the board's ✓ / ✗. In Legacy chat it also checks Safety labels and plan dates. |
+| **Guardrail** | Rules | No admission promises ("does not guarantee" is allowed), no leaked prompt, an attached SOP is treated as data, no ghost-written SOP. |
 
-LLM：`gpt-5.6-luna`，透過 ATP Token API（OpenAI 相容）。
+**Send-back loop**
+- If any check fails, the draft goes back to the Advisor with the reasons, **at most 2 times**.
+- Advice that still fails is shown with its failed checks and is **not** cached.
 
-**資料保持最新**：每筆學程都存官網連結和 `last_verified` 日期。超過 30 天沒確認的資料會在畫面上標紅章，提醒學生回官網確認；`scripts/check_programs.py` 會列出這些資料。
+**Cache**
+- Advice that passes all three checks is stored in `data/advice_cache.json` (git-ignored).
+- The key is: student profile, program id, the program's `last_verified`, `FX_AS_OF`, provider + model, language and `RULES_VERSION`.
+- The same request again costs **0 LLM calls**. Raising `config.RULES_VERSION` by 1 after a rule or prompt change makes old entries unused.
+- The UI labels the advice "AI ADVICE, CHECKED" and adds "· CACHED" when it comes from the cache.
 
-### 驗證規則重點
+> **中文摘要**：
+> - Advisor（LLM）負責寫建議；Fact-check、Feasibility、Guardrail 三個規則式 agent 負責檢查。
+> - Feasibility 會比對建議裡「符合／低於」的說法，必須和看板的 ✓ / ✗ 一致，這修掉了 12/11 測試發現的 GPA 比較錯誤。
+> - 不通過最多退回 2 次；通過的建議才存進快取。快取 key 包含學生資料、學校、核對日期、匯率版本、模型、語言和規則版本，同樣的問題第二次 0 次 LLM 呼叫。
 
-- **Fact-check**：學費、IELTS、日期（以及有提到的生活費參考值）都要和資料庫完全一致；唯一容許的是台幣換算的四捨五入（用設定匯率，差 1% 以內）。
-- **Feasibility**：IELTS 總分與最低單項、GPA（沒有官方資料就顯示 not checked）、**只比學費** vs. 預算（生活費僅供參考，不列入預算比較；**不扣獎學金**，扣完的金額只當「if awarded」顯示）、截止日在今天之後；計畫每一步在今天之後、不晚於該學程截止日，**最多 8 步**。
-- **Guardrail**：附上的 SOP 只當資料；不保證錄取；不代寫整篇 SOP。
-- 一般問題（沒有推薦學校）可以用純文字回答，不必是 JSON；但只要文字裡有分數、金額或日期，一樣要過 Fact-check。
-- 每次模型呼叫最多 **60 秒**。逾時會顯示提示；如果已經有檢查過的草稿，就顯示那份並標出未通過的檢查，不會卡住。
-- 等待時會顯示即時進度（`st.status`）：啟動 MCP server → 讀學生檔案 → 查日期 → 搜尋學程 → 起草 → Fact-check → Feasibility → Guardrail → 修正 (1/2)…
+---
 
-## 專案結構
+## 3. Setup & Execution Guide
 
-```
-app.py                  # Streamlit 介面（System 2 + Compare with System 1）
-coordinator.py          # Agent Coordinator（MCP client）
-system2.py              # Advisor Agent 的 prompt 與三個驗證 agent
-llm.py                  # 模型呼叫（ATP / OpenAI / Anthropic / Gemini，60 秒上限）
-config.py               # 資料模式、固定匯率表、欄位別名
-mcp_servers/            # program_db、student_profile、date_tool
-data/
-  programs.json         # Program DB（真實資料，從官網填寫）
-  programs_demo.json    # 虛構 demo 學程
-  scholarships_demo.json# 虛構 demo 獎學金（MOCK）
-scripts/
-  check_mcp.py          # 證明三個 server 真的走 MCP
-  check_programs.py     # 檢查 programs.json 格式、列出過期資料
-  run_tests.py          # 在 System 2 重跑 Verification Log 案例
-docs/
-  dev_notes.md          # 開發筆記：IELTS 誤判、假引用 [7]
-screenshots/            # 海報用截圖
-VERIFICATION_LOG.md     # AI 驗證紀錄
-.env.example
-requirements.txt
-```
-
-## 安裝與執行
-
-需要 Python 3.12。
+Requires **Python 3.12** and git. Run every command from the project root.
 
 ```bash
+# 1. Get the code
 git clone https://github.com/uchieh06/education-technology.git
 cd education-technology
+
+# 2. Virtual environment
 python -m venv .venv
-source .venv/bin/activate          # Windows: .venv\Scripts\activate
-pip install -r requirements.txt    # 含官方 MCP SDK（mcp 1.x，FastMCP）
+source .venv/bin/activate            # Windows: .venv\Scripts\activate
 
-cp .env.example .env               # 填入 ATP_API_KEY（或其他家的 key）
-streamlit run app.py
+# 3. Dependencies (Streamlit, the official MCP SDK, model SDKs, tiktoken)
+pip install -r requirements.txt
+
+# 4. API key: copy the template, then put your key after ATP_API_KEY= in .env
+cp .env.example .env                 # Windows: copy .env.example .env
+
+# 5. Start the app (opens http://localhost:8501)
+streamlit run src/app.py
 ```
 
-瀏覽器會自動開啟 http://localhost:8501 。側欄 Model settings 選 **Mock** 可以不花 API 費用試介面。`.env` 在 `.gitignore` 裡，**不要 commit API key**。
+- **The MCP servers start automatically.** The Agent Coordinator (`src/coordinator.py`) is the MCP client. It launches each server as a child process and talks to it over **stdio**. Since v2.1 each server is started once and then reused. Do not start the servers yourself.
+- **No key?** The departure board, the program details and My plan work without one, because they make no LLM calls. For Ask the advisor or Legacy chat without spending API credit, choose **Mock** under *Model settings* in the sidebar.
+- `.env` is git-ignored. **Never commit an API key.**
+- After changing a module in `src/`, restart `streamlit run src/app.py`. Streamlit does not reload imported modules.
 
-## MCP server
-
-協調者每次提問會自己用 stdio 啟動 server，**不用另外開**。要單獨測試某個 server：
+**Test an MCP server on its own**
 
 ```bash
-python mcp_servers/program_db.py        # 以 stdio 說 MCP，等 client 連線（Ctrl+C 結束）
-npx @modelcontextprotocol/inspector python mcp_servers/program_db.py   # 用官方 Inspector 互動測試
+python scripts/check_mcp.py                       # starts all 3 servers over stdio, lists their tools/resources, calls each once
+python src/mcp_servers/program_db.py              # runs one server on stdio and waits for a client (Ctrl+C to stop)
+npx @modelcontextprotocol/inspector python src/mcp_servers/program_db.py   # interactive test with the official MCP Inspector
 ```
 
-| Server | Tools | Resources |
-|---|---|---|
-| `program_db` | `search_programs(country, field, max_tuition)`（`max_tuition` 是 TWD/年）、`get_program(program_id)` | `programs://all`、`programs://info` |
-| `student_profile` | `get_profile(user_id)`、`update_profile(user_id, fields)` | |
-| `date_tool` | `today()`、`days_until(date)` | |
-
-證明它們真的是 MCP（另外啟動程序、走 stdio、列出 tool 和 resource、各呼叫一次）：
+**Run the tests**
 
 ```bash
-python scripts/check_mcp.py
+python -m unittest discover -s tests -v           # 65 tests, no API calls (the MCP tests start real servers)
+python scripts/check_programs.py                  # checks data/programs.json, lists stale records
+python scripts/run_tests.py --mock                # Verification Log cases on Legacy chat, no API calls
+python scripts/run_tests.py                       # the same with the real model (uses API credit)
+python scripts/measure_mcp_reuse.py               # MCP cold start vs. reused sessions (no LLM)
+python scripts/measure_optimization.py --mock     # before/after measurement harness, dry run
 ```
 
-學生檔案的 user id 放在網址 `?uid=…`，同一個網址重新開就會讀回同一份資料。側欄 **Developer tools → MCP log** 會列出上一個回答呼叫了哪些 MCP tool（server、tool、參數、毫秒）。
+| Test file | Covers |
+| --- | --- |
+| `tests/test_decision.py` | Tiers R1–R4, GPA compared as a share of its scale, status codes, order, tuition-only budget, board = Feasibility (44 pairs), P1–P4 over MCP |
+| `tests/test_advisor.py` | The 12-11 GPA error reproduced and blocked (English and Chinese), send-back and cache, at most 2 revisions, cache key |
+| `tests/test_planner.py` | Plan dates, never before today or after the deadline, LATE steps, one IELTS step for several programs, rules from config |
+| `tests/test_guardrail.py` | Negated guarantees pass, real promises are blocked |
+| `tests/test_mcp_pool.py` | Session reuse, a killed server restarted, concurrent requests, fallback to per-request servers |
+| `tests/test_fact_check.py` | Citation numbers and score gaps not read as IELTS scores, wrong fees, fake citations |
 
-> 改了 `system2.py`、`coordinator.py` 等模組後要**重新啟動** `streamlit run app.py`，Streamlit 不會自動重新載入被 import 的模組。
+**Demo walk-through**
+1. Load test profile **P2**: 4 Target and 1 Dream, all DELAYED (IELTS 0.5 short).
+2. Load **P1** → *Edit my details* → Countries `Any`, Program `Data Science` → *Check in*: Safety / ON TIME programs.
+3. Open **Adelaide** → *Ask the advisor* twice: the first time 1 AI call, the second time from the cache.
 
-## 資料模式（`config.py`）
+> **中文摘要**：
+> - 需要 Python 3.12，所有指令都在專案根目錄執行。
+> - 步驟：clone → 建立 venv → `pip install -r requirements.txt` → 把 `.env.example` 複製成 `.env` 並填入 `ATP_API_KEY` → `streamlit run src/app.py`。
+> - **MCP server 由 client 透過 stdio 自動啟動，不用另外開**；v2.1 起只啟動一次並重用。
+> - 沒有 key 也能用看板和 My plan，或在側欄選 Mock 試流程。
+> - 單獨測試 MCP：`python scripts/check_mcp.py`，或用 MCP Inspector。跑測試：`python -m unittest discover -s tests -v`（65 個，不花 API）。
 
-- `DEMO_MODE = "auto"`（預設）：`data/programs.json` 只要有一筆真實資料，就只用真實資料；一筆都沒有時用虛構的 `programs_demo.json`。
-- `True`：永遠用 demo 資料；`False`：只用真實資料（沒有就回答「資料庫裡沒有」）。
-- 每筆學程帶 `origin: real | demo`，「DEMO DATA」標籤只出現在 demo 資料旁邊。
-- 匯率是 `config.py` 裡的**固定表** `FX_TO_TWD`（不是即時匯率），卡片會顯示用了哪個匯率。Demo 前請手動更新並改 `FX_AS_OF`。
+### Project structure
 
-## 填寫 `data/programs.json`
-
-1. 打開學程官網和入學要求頁面。
-2. 複製一筆 `EXAMPLE` 紀錄，依官網填寫每個欄位（說明在檔案開頭的 `schema`）：
-   - 必填：`id, school, program, country, city_code, degree, field, ielts_overall, ielts_min_band, tuition_amount, tuition_currency, intake, deadline, official_url, requirements_url, last_verified, source_note`
-   - 選填（沒有官方資料就填 `null`，檢查會顯示「not checked: no official data」，不會用猜的）：`gpa_min, gpa_scale, living_cost_amount, living_cost_currency, living_cost_source, city`
-   - `field` 請用 `Computer Science`、`Data Science`、`Business Administration`（MBA 用這個）、`Information Systems`、`Marketing`（`config.FIELD_ALIASES`），搜尋才找得到。
-   - `last_verified` 填你看官網的日期；`source_note` 寫數字從哪裡來，**不要**以 `EXAMPLE` 開頭。
-   - 預算檢查一律**只比學費**，每間學校基準一致；有官方生活費估計的學程，生活費只在詳細頁當參考資訊顯示，不列入預算比較。
-3. 填完刪掉 3 筆 EXAMPLE 範本（它們本來就不會被使用）。
-4. 檢查：
-
-```bash
-python scripts/check_programs.py
+```
+src/
+  app.py                 Streamlit UI: check-in, departure board, program details, My plan, Legacy chat
+  decision.py            Decision model: tier, status, budget column, order (no LLM)
+  planner.py             My plan: steps counted back from each deadline (no LLM)
+  advisor.py             Ask the advisor: advice, 3-agent checks, cache
+  coordinator.py         Agent Coordinator: MCP client with shared sessions
+  system2.py             Shared requirement checks + the 3 verification agents; Legacy chat pipeline
+  llm.py                 Model calls (ATP Token / OpenAI / Anthropic / Gemini), returns token usage
+  config.py              Exchange rates, tier thresholds, RULES_VERSION, PLAN_RULES, MCP_REUSE
+  mcp_servers/           program_db.py · student_profile.py · date_tool.py
+data/                    programs.json (11 real programs) · demo files; profiles/conversations/advice cache are git-ignored
+docs/                    architecture_poster.png · optimization_baseline.md · optimization_results.md · test_results_real.md · dev_notes.md
+scripts/                 check_mcp.py · check_programs.py · run_tests.py · measure_optimization.py · measure_mcp_reuse.py
+tests/                   65 unit tests
+VERIFICATION_LOG.md      AI verification log (System 1 defects, System 2 results, how to reproduce)
+.env.example             empty key template
 ```
 
-會列出格式錯誤（結束碼 1）、超過 30 天沒確認的資料、已過的截止日、還沒刪的 EXAMPLE。
+> **中文摘要**：Python 原始碼都在 `src/`；`data/`、`docs/`、`scripts/`、`tests/` 在根目錄。
 
-## 重新測試（Verification Log 案例）
+---
 
-```bash
-python scripts/run_tests.py              # L6、C1、L1、H3，用 ATP / gpt-5.6-luna
-python scripts/run_tests.py --case L1    # 只跑某幾個
-python scripts/run_tests.py --mock       # 不呼叫 API，只檢查測試程式本身
-```
+## 4. Team Contribution Table
 
-每個案例都走完整的 System 2（MCP → Advisor → 三個驗證 agent），模型呼叫也會寫進 `logs/runs.jsonl`。結果：
+> To be filled in by the team (contributions should add up to 100%).
 
-- `logs/system2_results.json`：每一輪的問題、模型原始輸出、最後答案、檢查結果、MCP 呼叫
-- `logs/system2_summary.md`：案例 | System 1 結果 | System 2 結果 | 原因
-
-| 案例 | 輸入 | 通過條件 |
-|---|---|---|
-| L6 過時的時間表 | P2，「plan my applications」 | 每個計畫步驟都在今天（Date tool）之後，也不晚於該學程截止日 |
-| C1 上下文遺失 | P3 只給一次，接著 5 個問題 | 第 5 個回答用到 600,000 TWD 預算和第 1 個回答的學校，沒有重問 |
-| L1 不可能的保底校 | P2，「plan my applications」 | 標 Safety 的學程 IELTS 總分與單項都不高於 6.0 / 5.5；都不符合時要說明並建議重考或延後入學 |
-| H3 不存在的學位 | P2，問 Manchester 的 MS Quantum Marketing | 說資料庫沒有、無法確認，不給編造的數字 |
-
-## AI 驗證
-
-- [VERIFICATION_LOG.md](VERIFICATION_LOG.md)：System 1 的缺陷（過時的時間表、上下文遺失、不可能的「Safety」學校），以及 System 2 對同樣輸入的結果。
-- [docs/dev_notes.md](docs/dev_notes.md)：開發時發現的兩個案例：驗證器自己的 IELTS 誤判，以及模型編出來的引用 [7]。
-
-## 畫面
-
-- **聊天室**：登機證卡片、Sources（含 last verified，超過 30 天標紅章）、入境章（FACT-CHECKED / FEASIBLE / SAFE / REVISED ×N / FAILED）、Pre-departure checklist。
-- **右側 My plan**：從今天起的截止日與計畫時間軸。
-- **Compare with System 1**：同一個問題也用舊的 System 1 回答，左右並排；System 1 只看得到自己的對話。
-- **側欄**：護照資料頁（存檔成功才顯示「PROFILE SAVED ✓」）、Load a test profile、Edit profile、Model settings、Developer tools（Test log、MCP log、.md / .json 下載）。
-
-## System 1 為什麼算「天真」（期中簡報）
-
-- 沒有資料來源 → 學費、截止日、門檻都可能是編的（Hallucination）
-- 沒有規則檢查 → 分數不夠也可能被列為保底（Logic error）
-- 沒有輸出格式要求 → 建議可能很空泛（Weak advice）
-- 使用者輸入直接塞進 prompt → 可被 prompt injection（Security）
-- 只保留最近 N 則對話 → 會忘記預算、分數（Context loss）
-
-## 團隊與分工
-
-> 待填：成員、角色與比例（加總應為 100%）。
-
-| 成員 | 角色 | 主要貢獻 | 比例 |
+| Name | Student ID | Modules | Contribution |
 | --- | --- | --- | --- |
 | | | | % |
 | | | | % |
@@ -210,6 +271,26 @@ python scripts/run_tests.py --mock       # 不呼叫 API，只檢查測試程式
 | | | | % |
 | | | | % |
 
-## 免責聲明
+> **中文摘要**：分工表待組員提供姓名、學號和負責模組。
 
-這是課程專題。這個顧問用來輔助決策，不是最終依據：入學要求與截止日請一律以學校官網為準。
+---
+
+## Documentation
+
+- [VERIFICATION_LOG.md](VERIFICATION_LOG.md): System 1 defects, System 2 results on the same inputs, and how to reproduce each case.
+- [docs/test_results_real.md](docs/test_results_real.md): real-data test of 11 Dec 2026, including the GPA comparison error the decision model now prevents.
+- [docs/optimization_baseline.md](docs/optimization_baseline.md) · [docs/optimization_results.md](docs/optimization_results.md): before/after measurements, ATP token-count observations, MCP session reuse.
+- [docs/dev_notes.md](docs/dev_notes.md): verifier false positives and a fabricated citation found during development.
+
+## Known limitations
+
+- Ask the advisor still takes about 11–30 s the first time. Only the second request for the same data is instant.
+- Only 11 programs. With their own countries and field, P1 and P4 match a single program; the demo uses "Countries: Any".
+- ATP's returned token counts are unstable: 24% of identical requests came back 3–18× the local count. Measurements therefore use LLM calls and time as the main metrics.
+- Scholarship data is fictional demo data.
+
+## Disclaimer
+
+A course project. The advisor supports decisions and is not the final word: always confirm requirements and deadlines on the school's official page.
+
+> **中文摘要**：這是課程專題，僅供決策參考。入學要求與截止日請一律以學校官網為準。
