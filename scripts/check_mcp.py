@@ -31,7 +31,7 @@ def short(value, limit=300):
 
 
 async def check(name, tool, args):
-    params = StdioServerParameters(command=sys.executable, args=[str(ROOT / "mcp_servers" / f"{name}.py")], cwd=str(ROOT))
+    params = StdioServerParameters(command=sys.executable, args=[str(ROOT / "src" / "mcp_servers" / f"{name}.py")], cwd=str(ROOT))
     t0 = time.perf_counter()
     async with stdio_client(params) as (read, write):
         async with ClientSession(read, write) as session:

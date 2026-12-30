@@ -20,7 +20,7 @@ import re
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # project root, for config
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # src/, for config
 
 from mcp.server.fastmcp import FastMCP  # noqa: E402
 
