@@ -150,6 +150,33 @@ def match(profile, scholarships=None):
                 programs={p["id"]: p for p in inputs["programs"]}, trace=inputs["trace"])
 
 
+def path(d):
+    """The route this program took through the decision tree, as one line of text. Explanation
+    only: it reads the result of decide() and changes nothing. Same order as decide():
+    the academic checks (IELTS overall, lowest band, GPA), then the budget only on the branch
+    where it matters (no academic gap), then the rule."""
+    gap = {g["label"]: g for g in d["gaps"]}
+    names = {"IELTS overall": "IELTS", "IELTS lowest band": "band", "GPA": "GPA"}
+    steps = []
+    for c in d["checks"]:
+        if c["label"] not in names:
+            continue
+        n = names[c["label"]]
+        if c["result"] == "✓":
+            steps.append(f"{n} ✓")
+        elif c["result"] == "✗":
+            g = gap[c["label"]]
+            size = f"{g['short'] * 100:.0f} pts" if c["label"] == "GPA" else f"{g['short']:g}"
+            steps.append(f"{n} {c['student']} < {c['required']} (gap {size}, {'closable' if g['closable'] else 'too big'})")
+        else:
+            steps.append(f"{n} not stated")
+    if d["rule"] in ("R1", "R2"):  # no academic gap: the budget and missing data decide Safety vs Target
+        b = d["budget"]
+        steps.append({"within": "tuition ✓ within budget", "over": f"tuition {b['over_text']} over budget",
+                      "not_stated": "tuition not stated"}[b["state"]])
+    return " → ".join(steps + [f"{d['tier']} ({d['rule']})"])
+
+
 def why(d):
     """One plain sentence for the details page, naming this program's own reason."""
     text = d["rule_text"]

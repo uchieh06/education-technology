@@ -110,6 +110,21 @@ Measured results are in [docs/optimization_results.md](docs/optimization_results
 - **Status** (the first that applies): CLOSED (deadline passed) → DELAYED (a requirement not met, with by how much) → CHECK OFFICIAL PAGE (IELTS, tuition or deadline not stated) → ON TIME.
 - **Budget** has its own column, because the tier ignores cost: ✓ within budget / ✗ n% over / ? not stated.
 
+#### Decision Model
+
+The rules above form a **decision tree**, which is described in full in **[docs/decision_model.md](docs/decision_model.md)**. That page contains:
+- the tree in the exact order `decide()` runs it (Mermaid diagrams for the chance and for the status);
+- the thresholds from `config.py`;
+- one real P1–P4 example per rule;
+- the table of internal codes ↔ on-screen names (Safety = *Likely to get in*, ON TIME = *✓ Ready to apply*, …);
+- why we chose rules instead of a weighted score or machine learning.
+
+In the app:
+- *How is this worked out?* below the board draws the same tree.
+- Every program's details page shows the path it took, e.g. `IELTS 6.0 < 6.5 (gap 0.5, closable) → band 5.5 < 6.0 (gap 0.5, closable) → GPA ✓ → Target (R3)`.
+
+> **Decision Model 中文摘要**：上面的規則就是一棵決策樹，完整說明在 [docs/decision_model.md](docs/decision_model.md)，包含判斷順序、門檻、P1–P4 的例子、內部代碼和畫面名稱的對照，以及為什麼不用加權分數或機器學習。看板下方會畫出這棵樹，詳細頁會顯示每間學校走過的路徑。
+
 > **中文摘要**：
 > - 海報上是 v1 的聊天流程：Advisor 起草，三個驗證 agent 檢查，不通過最多退回 2 次。
 > - 12/18 之後改成出發看板：分級、狀態、預算、截止日由規則式 decision model 計算，不呼叫 LLM；LLM 只在 Ask the advisor 時解釋並給建議。
@@ -248,7 +263,7 @@ src/
   config.py              Exchange rates, tier thresholds, RULES_VERSION, PLAN_RULES, MCP_REUSE
   mcp_servers/           program_db.py · student_profile.py · date_tool.py
 data/                    programs.json (11 real programs) · demo files; profiles/conversations/advice cache are git-ignored
-docs/                    architecture_poster.png · optimization_baseline.md · optimization_results.md · test_results_real.md · dev_notes.md
+docs/                    architecture_poster.png · decision_model.md · optimization_baseline.md · optimization_results.md · test_results_real.md · dev_notes.md
 scripts/                 check_mcp.py · check_programs.py · run_tests.py · measure_optimization.py · measure_mcp_reuse.py
 tests/                   65 unit tests
 VERIFICATION_LOG.md      AI verification log (System 1 defects, System 2 results, how to reproduce)

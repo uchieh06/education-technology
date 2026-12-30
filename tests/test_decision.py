@@ -105,6 +105,23 @@ class SameBasisAsFeasibility(unittest.TestCase):
                     self.assertEqual(d["tier"] == "Safety", self.feasible_as_safety(pid, profile))
 
 
+class DecisionPath(unittest.TestCase):
+    """decision.path() explains the route; it must agree with decide() everywhere."""
+
+    def test_p2_adelaide_example(self):
+        self.assertEqual(decision.path(decide("AU-ADL-MDS", P2)),
+                         "IELTS 6.0 < 6.5 (gap 0.5, closable) → band 5.5 < 6.0 (gap 0.5, closable) → GPA ✓ → Target (R3)")
+
+    def test_ends_with_the_decision_for_every_pair(self):
+        for name, profile in (("P1", P1), ("P2", P2), ("P3", P3), ("P4", P4)):
+            for pid in PROGRAMS:
+                d = decide(pid, profile)
+                with self.subTest(student=name, program=pid):
+                    self.assertTrue(decision.path(d).endswith(f"{d['tier']} ({d['rule']})"))
+                    # the budget is part of the path only where it decides (no academic gap: R1 / R2)
+                    self.assertEqual("tuition" in decision.path(d), d["rule"] in ("R1", "R2"))
+
+
 class Status(unittest.TestCase):
     def test_on_time(self):
         self.assertEqual(decide("AU-ADL-MDS", P1)["status_detail"], "Meets every requirement")
