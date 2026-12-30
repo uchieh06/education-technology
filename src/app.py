@@ -566,6 +566,9 @@ h1, h2, h3 {font-family: var(--serif) !important; font-weight: 400 !important; l
 .brief-h small {font-weight:400; color:var(--muted); letter-spacing:.04em;}
 .fit-rule {font-size:.95rem; margin:6px 0 12px; color:var(--ink);}
 .fit-sub {font-size:.8rem; color:var(--muted); margin-bottom:4px;}
+.fit-path {font-family:var(--mono); font-size:.76rem; color:var(--navy); background:var(--paper); border-radius:4px;
+  padding:8px 10px; margin:0 0 10px; line-height:1.5;}
+.fit-path label {display:block; font-size:.58rem; letter-spacing:.16em; color:var(--muted); margin-bottom:2px;}
 .fit-row {display:grid; grid-template-columns: 80px 1fr 60px; gap:10px; align-items:center; font-size:.78rem; color:var(--muted); margin:4px 0;}
 .fit-bar {height:6px; background:#EEE7D8; border-radius:3px; overflow:hidden;}
 .fit-bar b {display:block; height:100%; background:var(--blue);}
@@ -1435,6 +1438,7 @@ def boarding_pass(pid):
     program_card(card, "board")
     st.html(f'<div class="fit"><div class="fit-h">WHY {d["tier"].upper()}?</div>'
             f'<div class="fit-rule">{esc(decision.why(d))}</div>'
+            f'<div class="fit-path"><label>DECISION PATH</label>{esc(decision.path(d))}</div>'
             f'<div class="fit-sub">Status {esc(d["status"])}: {esc(d["status_detail"])}</div>'
             f'<div class="fit-note">Worked out by fixed rules from the official data and your scores '
             f'(rule {d["rule"]} of the decision model). No AI was used.</div></div>')
@@ -1608,6 +1612,35 @@ def money_short(twd):
     return f"NT${twd / 1e6:.2f}M" if twd >= 1e6 else f"NT${twd / 1e3:.0f}K"
 
 
+def decision_tree_help():
+    """The decision model as two small trees, in the words the student sees (docs/decision_model.md)."""
+    ielts, gpa = f"{config.IELTS_CLOSABLE_GAP:g}", f"{config.GPA_CLOSABLE_GAP_POINTS * 100:g}"
+    node = 'node [shape=box, style="rounded,filled", fillcolor="#FFFFFF", color="#D6CCBA", fontname="Helvetica", fontsize=11]'
+    st.caption("Fixed rules, not AI: the same scores always give the same board. Thresholds come from config.py.")
+    st.markdown("**1 · Chance** (from your IELTS, GPA and the tuition)")
+    st.graphviz_chart(f"""digraph {{ rankdir=TB; bgcolor="transparent"; {node}; edge [fontname="Helvetica", fontsize=10, color="#6B6B72"];
+      a [label="Do you meet every requirement\n(IELTS, lowest band, GPA if stated)\nand is the tuition within budget,\nwith IELTS and tuition stated?"];
+      b [label="Do you meet every academic requirement\n(IELTS, lowest band, GPA)?"];
+      c [label="Is every academic gap small enough to close?\nIELTS at most {ielts} short\nGPA at most {gpa} percentage points below"];
+      r1 [label="Likely to get in\n(Safety, R1)", fillcolor="#E3F1E8", color="#2E7D4F"];
+      r2 [label="Within reach\n(Target, R2)\nover budget or IELTS/tuition not stated", fillcolor="#E4ECF8", color="#2F5DA8"];
+      r3 [label="Within reach\n(Target, R3)", fillcolor="#E4ECF8", color="#2F5DA8"];
+      r4 [label="A stretch\n(Dream, R4)", fillcolor="#EEE8F7", color="#6B4FA0"];
+      a -> r1 [label=" yes"]; a -> b [label=" no"]; b -> r2 [label=" yes"]; b -> c [label=" no"];
+      c -> r3 [label=" yes"]; c -> r4 [label=" no"]; }}""", width="stretch")
+    st.markdown("**2 · Status** (checked in this order; the first that applies is shown)")
+    st.graphviz_chart(f"""digraph {{ rankdir=TB; bgcolor="transparent"; nodesep=0.5; {node}; edge [fontname="Helvetica", fontsize=10, color="#6B6B72"];
+      {{ rank=same; d1; d2; d3; s4; }}  {{ rank=same; s1; s2; s3; }}
+      d1 [label="Deadline passed?"]; d2 [label="A stated requirement\nnot met (incl. budget)?"];
+      d3 [label="IELTS, lowest band, tuition\nor deadline not published?"];
+      s1 [label="✕ Closed", fillcolor="#F8E3DF", color="#C8442F"]; s2 [label="⚠ Needs work", fillcolor="#FBEFD9", color="#D9902A"];
+      s3 [label="? Check official page", fillcolor="#E6ECF3", color="#6F86A6"]; s4 [label="✓ Ready to apply", fillcolor="#E3F1E8", color="#2E7D4F"];
+      d1 -> s1 [label=" yes"]; d1 -> d2 [label=" no"]; d2 -> s2 [label=" yes"]; d2 -> d3 [label=" no"];
+      d3 -> s3 [label=" yes"]; d3 -> s4 [label=" no"]; }}""", width="stretch")
+    st.caption("Budget = tuition only, the same for every program; scholarships never count. Open a program to see "
+               "the exact path it took. Full description: docs/decision_model.md.")
+
+
 def board_area():
     if not checked_in() or ss.get("editing"):
         check_in()
@@ -1682,18 +1715,8 @@ def board_area():
             f'{"" if asked == 1 else "s"}</span>'
             f'<span>MCP: {len(calls)} calls · {servers} · {ctx["seconds"]:.1f} s</span>'
             f'<span>{"Demo data" if programs_are_demo() else "Official data · checked by hand"}</span></div>')
-    with st.expander("How is this worked out?"):
-        st.markdown(
-            "By fixed rules, not AI: the same scores always give the same board.\n\n"
-            "**Chance**\n\n| Rule | When | Chance |\n| --- | --- | --- |\n"
-            + "\n".join(f"| {r} | {t} | {g} ({CHANCE[g]}) |" for (r, t), g in zip(decision.RULES.items(),
-                                                                                  ["Safety", "Target", "Target", "Dream"]))
-            + f"\n\nA gap *can be closed* when IELTS (overall and lowest band) is at most "
-            f"{config.IELTS_CLOSABLE_GAP:g} short, or GPA is at most {config.GPA_CLOSABLE_GAP_POINTS * 100:g} "
-            "percentage points below (each GPA taken as a share of its own scale). The budget never decides the "
-            "chance; it has its own box (tuition only for every program; scholarships never count).\n\n"
-            "**Status** (the first that applies): ✕ Closed (deadline passed) · ⚠ Needs work (a requirement is not "
-            "met) · ? Check official page (IELTS, tuition or the deadline is not published) · ✓ Ready to apply.")
+    with st.expander("How is this worked out? (the decision model)"):
+        decision_tree_help()
     plan_section(rows)
 
 
