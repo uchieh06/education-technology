@@ -493,14 +493,17 @@ h1, h2, h3 {font-family: var(--serif) !important; font-weight: 400 !important; l
 .fb-title .flap i {font-size:1.3rem; padding:4px 6px;}
 .fb-sub {display:block; margin-top:10px; font-family:'Inter','Noto Sans TC',sans-serif; font-size:.84rem; color:#C9CFDB;}
 .fb-clock {font-size:.72rem; letter-spacing:.16em; color:#9AA3B5; white-space:nowrap;}
-.fb-cols, .fb-row {display:grid; grid-template-columns: 58px minmax(0,1fr) 76px 94px 40px 128px 196px 14px; gap:12px; align-items:center;}
+.fb-right {display:flex; flex-direction:column; align-items:flex-end; gap:10px;}
+.fb-badge {font-family:var(--mono); font-size:.78rem; font-weight:600; letter-spacing:.18em; color:#F5C542;
+  border:1.5px solid #F5C542; border-radius:4px; padding:5px 12px; box-shadow:0 0 12px rgba(245,197,66,.25); cursor:help;}
+.fb-cols, .fb-row {display:grid; grid-template-columns: 70px minmax(0,1fr) 76px 90px 38px 108px 204px 10px; gap:12px; align-items:center;}
 .fb-cols {background:#12161F; color:#8A93A6; font-family: var(--mono); font-size:.62rem; letter-spacing:.16em;
   padding:8px 22px; border-bottom:1px solid #2A3140;}
 .fb-cols span[title] {cursor:help;}
 .fb-sec {display:flex; align-items:center; gap:12px; background:#0E1219; color:#C9CFDB; padding:12px 22px 8px;
   font-size:.84rem; border-bottom:1px solid #222937;}
 .fb-sec small {margin-left:auto; font-family:var(--mono); font-size:.62rem; letter-spacing:.14em; color:#7D869A; text-transform:uppercase;}
-.fb-row {background:#12161F; color:#E9ECF2; padding:12px 22px; border-bottom:1px solid #222937; transition: background .15s;}
+.fb-row {background:#12161F; color:#E9ECF2; padding:7px 22px; border-bottom:1px solid #222937; transition: background .15s;}
 [class*="st-key-flight_"] {position:relative; gap:0 !important;}
 [class*="st-key-flight_"]:hover .fb-row {background:#1C2433;}
 [class*="st-key-flight_"]:hover .fb-view {color:#F5C542;}
@@ -508,21 +511,30 @@ h1, h2, h3 {font-family: var(--serif) !important; font-weight: 400 !important; l
 [class*="st-key-flight_"] [data-testid="stButton"], [class*="st-key-flight_"] [data-testid="stButton"] button {width:100%; height:100%; opacity:0; cursor:pointer;}
 [data-testid="stVerticalBlock"]:has(> [data-testid="stLayoutWrapper"] > [class*="st-key-flight_"]) {gap:0;}
 [data-testid="stVerticalBlock"]:has(> [data-testid="stLayoutWrapper"] > [class*="st-key-flight_"]) > [data-testid="stElementContainer"] {margin:0;}
-.fb-dest {font-family:'Inter','Noto Sans TC',sans-serif; font-size:.95rem; font-weight:600; color:#FFFFFF; min-width:0; line-height:1.3;}
-.fb-dest small, .fb-gate small {display:block; font-weight:400; font-size:.78rem; color:#9AA3B5; white-space:nowrap;
+.fb-dest {font-family:'Inter','Noto Sans TC',sans-serif; font-size:.92rem; color:#FFFFFF; min-width:0; line-height:1.3;
+  white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+.fb-dest b {font-weight:600;}
+.fb-dest small {font-size:.8rem; color:#9AA3B5; margin-left:4px;}
+.fb-dest .inplan {font-style:normal;}
+.fb-gate small {display:block; font-weight:400; font-size:.78rem; color:#9AA3B5; white-space:nowrap;
   overflow:hidden; text-overflow:ellipsis; margin-top:3px;}
 .fb-gate {font-family:var(--mono); font-size:.74rem; letter-spacing:.04em;}
 .fb-gate small {font-family:'Inter','Noto Sans TC',sans-serif; letter-spacing:0;}
 .fb-fit {font-family:var(--mono); font-size:1.05rem; color:#F5C542;} .fb-fit small {font-size:.62rem; color:#7D869A;}
-.fb-rem {font-size:.84rem; color:#E9ECF2; line-height:1.35;}
-.fb-rem small {display:block; color:#9AA3B5; font-size:.76rem; margin-top:3px;}
+.fb-rem {font-size:.82rem; color:#E9ECF2; line-height:1.35; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+.fb-rem .reason {color:#C9CFDB;}
 .sc {font-family:var(--mono); font-size:.68rem; letter-spacing:.1em; font-weight:600;}
-.sc-on {color:#5BD08A;} .sc-delayed {color:#F5C542;} .sc-check {color:#7FC4F0;} .sc-closed {color:#E07A6B;}
-.fb-budget {font-family:var(--mono); font-size:.76rem;}
-.fb-budget small {display:block; font-family:'Inter','Noto Sans TC',sans-serif; font-size:.72rem; color:#9AA3B5; margin-top:3px;}
+.sc::before {content:""; display:inline-block; width:8px; height:8px; border-radius:50%; background:currentColor;
+  margin-right:7px; vertical-align:1px; box-shadow:0 0 6px currentColor;}
+.sc-on {color:#5BD08A;} .sc-delayed {color:#F5B342;} .sc-check {color:#8FA8C8;} .sc-closed {color:#E8604F;}
+.fb-budget {font-family:var(--mono); line-height:1.25;}
+.fb-budget b {display:block; font-size:.9rem; font-weight:600;}
+.fb-budget small {display:block; font-size:.68rem; color:#9AA3B5; margin-top:1px;}
 .fb-days {font-family:var(--mono); font-size:1rem; color:#F5C542;} .fb-days small {display:none;}
+.fb-days.soon {color:#FF8A1F;} .fb-days.urgent {color:#FF5F57; font-weight:600;}
 @media (max-width: 900px) {.fb-days small {display:inline; font-size:.72rem; color:#9AA3B5;}}
-.fb-code .flap i {font-size:.78rem; padding:2px 3px;}
+.fb-code .flap {color:#F5C542;}  /* the same gold split-flap tiles as DEPARTURES */
+.fb-code .flap i {font-size:1rem; padding:3px 3px; min-width:1em;}
 .fb-gate .ns {color:#9AA3B5; font-size:.72rem;}
 .b-within {color:#5BD08A;} .b-over {color:#F08A7A;} .b-not_stated {color:#9AA3B5;}
 .fb-view {font-family:var(--mono); font-size:1.2rem; color:#7D869A; text-align:right;}
@@ -573,6 +585,8 @@ h1, h2, h3 {font-family: var(--serif) !important; font-weight: 400 !important; l
   .fb-rem {grid-area:rem;} .fb-budget {grid-area:budget;} .fb-days {grid-area:days; font-size:.72rem; text-align:right;}
   .fb-gate {grid-area:gate; font-size:.72rem;}
   .fb-view {display:none;}
+  .fb-right {align-items:flex-start;}
+  .fb-dest, .fb-rem {white-space:normal;}
   .fb-top {flex-direction:column; align-items:flex-start;}
   .fb-sec small {display:none;}
 }
@@ -1187,21 +1201,22 @@ with st.sidebar:
     )
     data_page()
     st.selectbox("Load a test profile", list(PROFILES), key="preset", on_change=load_preset)
-    with st.expander("Past conversations", icon=":material/history:"):
-        if ss.get("conv_list") is None:
-            try:
-                ss.conv_list = coordinator.list_conversations(ss.uid)
-            except Exception as e:
-                ss.conv_list = []
-                st.caption(f"History unavailable: {e}")
-        if not ss.conv_list:
-            st.caption("No saved conversations yet. Each answer is saved automatically.")
-        for c in ss.conv_list[:15]:
-            current = c["id"] == ss.conv_id
-            when = c["updated_at"].replace("T", " ")[5:16]
-            label = ("● " if current else "") + f"{c['title']}  \n{when} · {c['questions']} Q"
-            st.button(label, key=f"conv_open_{c['id']}", width="stretch", disabled=current,
-                      on_click=switch_conversation, args=(c["id"],))
+    if ss.legacy_chat:  # chat history belongs to Legacy chat only
+        with st.expander("Past conversations", icon=":material/history:"):
+            if ss.get("conv_list") is None:
+                try:
+                    ss.conv_list = coordinator.list_conversations(ss.uid)
+                except Exception as e:
+                    ss.conv_list = []
+                    st.caption(f"History unavailable: {e}")
+            if not ss.conv_list:
+                st.caption("No saved conversations yet. Each answer is saved automatically.")
+            for c in ss.conv_list[:15]:
+                current = c["id"] == ss.conv_id
+                when = c["updated_at"].replace("T", " ")[5:16]
+                label = ("● " if current else "") + f"{c['title']}  \n{when} · {c['questions']} Q"
+                st.button(label, key=f"conv_open_{c['id']}", width="stretch", disabled=current,
+                          on_click=switch_conversation, args=(c["id"],))
     with st.expander("Edit profile", icon=":material/person:"):
         st.text_input("Background", key="f_background")
         g1, g2 = st.columns(2)
@@ -1544,6 +1559,37 @@ def advisor_panel(program, d, prof, schol, today):
                       if r.get("saved") else "Not saved, because a check failed: the next click asks again."))
 
 
+def status_reason(d):
+    """The one main reason shown next to the status code on the board (display only; the full
+    detail stays on the details page). Budget is left out: it has its own column."""
+    if d["status"] == "CLOSED":
+        return "deadline passed"
+    academic = sorted((g for g in d["gaps"] if g["academic"]), key=lambda g: -g["short"])
+    if academic:
+        return academic[0]["text"]
+    if d["unstated"]:  # short labels so the reason fits on one line
+        short = {"IELTS overall": "IELTS", "IELTS lowest band": "IELTS band"}
+        return f"{short.get(d['unstated'][0], d['unstated'][0])} not stated"
+    if d["status"] == "DELAYED":  # only the budget is missed
+        return "see budget"
+    return ""
+
+
+def budget_cell(d):
+    """(first line, second line) for the BUDGET column."""
+    b = d["budget"]
+    if b["state"] == "not_stated":
+        return "? not stated", "check official page"
+    first = "✓ within" if b["state"] == "within" else f"✗ {b['over_text']} over"
+    return first, f"{money_short(d['cost_twd'])}/yr"
+
+
+def days_class(days):
+    if days is None or days < 0:
+        return ""
+    return "urgent" if days <= 30 else "soon" if days <= 90 else ""
+
+
 def money_short(twd):
     return f"NT${twd / 1e6:.2f}M" if twd >= 1e6 else f"NT${twd / 1e3:.0f}K"
 
@@ -1566,11 +1612,14 @@ def board_area():
     right.button("Edit my details", icon=":material/edit:", on_click=open_check_in, width="stretch")
     st.html(f'<div class="fb-top"><div><span class="fb-title">{flaps("DEPARTURES")}</span>'
             '<span class="fb-sub">Click a program to see the details and what to do next.</span></div>'
-            f'<span class="fb-clock">TODAY {ticket_date(ctx["today"])}</span></div>'
+            '<div class="fb-right"><span class="fb-badge" title="Tiers, deadlines, budget and status come from '
+            'MCP + rules. The AI is only used when you press Ask the advisor.">0 AI CALLS</span>'
+            f'<span class="fb-clock">TODAY {ticket_date(ctx["today"])}</span></div></div>'
             '<div class="fb-cols"><span>CITY</span><span>PROGRAM</span><span>GATE</span><span>DEADLINE</span>'
-            '<span>DAYS</span><span title="Tuition per year vs. your budget (tuition only, the same for every '
-            'program; living costs are on the details page). Scholarships never count.'
-            'Scholarships never count.">BUDGET ⓘ</span><span>STATUS</span><span></span></div>')
+            '<span>DAYS</span><span title="Tuition only, per year, compared with your budget (the same basis '
+            'for every program; living costs are on the details page). Scholarships never count.">BUDGET ⓘ</span>'
+            '<span title="The status and its main reason; the full list is on the details page.">STATUS ⓘ</span>'
+            '<span></span></div>')
     if ss.board_all:
         st.info("No program in our database matches your program and countries, so every program is listed.")
     group = None
@@ -1587,19 +1636,22 @@ def board_area():
         days_txt = "—" if days is None else "closed" if days < 0 else "today" if days == 0 else str(days)
         deadline = ticket_date(d["deadline"]) if d["deadline"] else '<span class="ns">NOT STATED</span>'
         code = d["city_code"] or CITY_CODE.get(d["city"], d["city"][:3].upper())
-        basis = "tuition only"
-        cost = f"{money_short(d['cost_twd'])}/yr · {basis}" if d["tuition_twd"] is not None else "check official page"
+        b1, b2 = budget_cell(d)
+        reason = status_reason(d)
+        sc = d["status"].split()[0].lower()
         with st.container(key=f"flight_{d['id']}"):
             st.html(
                 f'<div class="fb-row t-{d["tier"].lower()}">'
                 f'<span class="fb-code">{flaps(code)}</span>'
-                f'<span class="fb-dest">{esc(d["school"])}{' <b class="inplan">★ IN PLAN</b>' if d["id"] in ss.plan_ids else ""}<small>{esc(d["program"])} · {esc(d["city"])}, {esc(d["country"] or "")}</small></span>'
+                f'<span class="fb-dest" title="{esc(d["school"])} · {esc(d["program"])} · {esc(d["city"])}, {esc(d["country"] or "")}">'
+                f'<b>{esc(d["school"])}</b> <small>{esc(d["program"])}</small>'
+                f'{"<i class=inplan>★ IN PLAN</i>" if d["id"] in ss.plan_ids else ""}</span>'
                 f'<span class="fb-status"><span class="pill t-{d["tier"].lower()}">{d["tier"].upper()}</span></span>'
                 f'<span class="fb-gate">{deadline}</span>'
-                f'<span class="fb-days">{days_txt}{"<small> days left</small>" if days_txt.isdigit() else ""}</span>'
-                f'<span class="fb-budget b-{d["budget"]["state"]}">{esc(d["budget"]["label"])}<small>{esc(cost)}</small></span>'
-                f'<span class="fb-rem"><b class="sc sc-{d["status"].split()[0].lower()}">{esc(d["status"])}</b>'
-                f'<small>{esc(d["status_detail"])}</small></span>'
+                f'<span class="fb-days {days_class(days)}">{days_txt}{"<small> days left</small>" if days_txt.isdigit() else ""}</span>'
+                f'<span class="fb-budget b-{d["budget"]["state"]}"><b>{esc(b1)}</b><small>{esc(b2)}</small></span>'
+                f'<span class="fb-rem" title="{esc(d["status_detail"])}"><b class="sc sc-{sc}">{esc(d["status"])}</b>'
+                f'{f"<span class=reason> · {esc(reason)}</span>" if reason else ""}</span>'
                 '<span class="fb-view">›</span></div>')
             if st.button(f"Open details: {p['school']}", key=f"open_{d['id']}"):
                 for k in [k for k in ss if str(k).startswith(f"advres_{d['id']}_")]:
