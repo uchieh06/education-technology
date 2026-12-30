@@ -1573,6 +1573,17 @@ def status_reason(d):
     return ""
 
 
+def academic_note(d):
+    """Small line of the Chance box: this program's academic gaps, as decision.py computed them."""
+    gaps = [g["text"] for g in d["gaps"] if g["academic"]]
+    if gaps:
+        return " · ".join(gaps)
+    missing = [UNSTATED_TEXT[u] for u in d["unstated"] if u.startswith("IELTS")]
+    if missing:
+        return f"met where stated ({missing[0]})"
+    return "all academic requirements met"
+
+
 def budget_cell(d):
     """(main line, small line, css state) for the Budget cell."""
     b = d["budget"]
@@ -1646,8 +1657,8 @@ def board_area():
                 f'{"<span class=inplan>★ In my plan</span>" if d["id"] in ss.plan_ids else ""}'
                 '<span class="fb-view">›</span></div>'
                 '<div class="fb-l2">'
-                f'<div class="cell"><label>Chance</label><b class="c-{d["tier"].lower()}">{CHANCE[d["tier"]]}</b>'
-                '<small>based on IELTS &amp; GPA</small></div>'
+                f'<div class="cell" title="{esc(academic_note(d))}"><label>Chance</label>'
+                f'<b class="c-{d["tier"].lower()}">{CHANCE[d["tier"]]}</b><small>{esc(academic_note(d))}</small></div>'
                 f'<div class="cell"><label title="Tuition per year compared with your budget (tuition only, the same '
                 f'for every program; living costs are on the details page). Scholarships never count.">Budget ⓘ</label>'
                 f'<b class="b-{b_state}">{esc(b_main)}</b><small>{esc(b_small)}</small></div>'
